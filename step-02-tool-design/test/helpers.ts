@@ -1,0 +1,51 @@
+import { exports } from "cloudflare:workers";
+
+// The MCP endpoint of the Worker under test, called through its own fetch handler.
+export const MCP_URL = "https://example.com/mcp";
+
+// Every 2026-07-28 request carries its protocol version and client capabilities in _meta.
+const META = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": { name: "notes-test", version: "0.0.1" },
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+
+// Sends one MCP request through the Worker's fetch handler.
+function send(id: number, method: string, params: Record<string, unknown>, mcpName?: string): Promise<Response> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    "MCP-Protocol-Version": "2026-07-28",
+    "Mcp-Method": method,
+  };
+  if (mcpName) headers["Mcp-Name"] = mcpName;
+  return exports.default.fetch(
+    new Request(MCP_URL, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: { ...params, _meta: META } }),
+    }),
+  );
+}
+
+export function callTool(id: number, name: string, args: Record<string, unknown>): Promise<Response> {
+  return send(id, "tools/call", { name, arguments: args }, name);
+}
+
+export function listTools(id: number): Promise<Response> {
+  return send(id, "tools/list", {});
+}
+
+export type ToolReply = {
+  id: number;
+  result: {
+    isError?: boolean;
+    structuredContent?: Record<string, any>;
+    content: { type: string; text: string }[];
+  };
+};
+
+export async function readReply(response: Response): Promise<ToolReply> {
+  if (response.status !== 200) throw new Error(`HTTP ${response.status}`);
+  return (await response.json()) as ToolReply;
+}
