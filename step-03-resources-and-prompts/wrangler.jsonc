@@ -1,0 +1,19 @@
+{
+  // Wrangler config for this step. Each step deploys as its own Worker,
+  // so this name must stay unique (see AGENTS.md, "Copying a step").
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-03",
+  "main": "src/index.ts",
+  // Pins the runtime behaviour to this date (UTC). Node.js compatibility
+  // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
+  "compatibility_date": "2026-12-07",
+  // The notes namespace. Create it once with:
+  //   npx wrangler kv namespace create learn-mcp-step-03-notes
+  // then replace the id below with the id the command prints.
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "7ef7bd69747f48f9a9fc8bc247684c86"
+    }
+  ]
+}
