@@ -36,6 +36,26 @@ export function listTools(id: number): Promise<Response> {
   return send(id, "tools/list", {});
 }
 
+// resources/list has no arguments. The reply lists every note the template can produce.
+export function listResources(id: number): Promise<Response> {
+  return send(id, "resources/list", {});
+}
+
+// resources/read takes a URI. The Streamable HTTP binding also repeats it in Mcp-Name.
+export function readResource(id: number, uri: string): Promise<Response> {
+  return send(id, "resources/read", { uri }, uri);
+}
+
+// prompts/list has no arguments. It lists each prompt and the arguments it accepts.
+export function listPrompts(id: number): Promise<Response> {
+  return send(id, "prompts/list", {});
+}
+
+// prompts/get takes the prompt's name and its string arguments. Mcp-Name repeats the name.
+export function getPrompt(id: number, name: string, args: Record<string, string> = {}): Promise<Response> {
+  return send(id, "prompts/get", { name, arguments: args }, name);
+}
+
 export type ToolReply = {
   id: number;
   result: {

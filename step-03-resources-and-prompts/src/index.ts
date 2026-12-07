@@ -1,10 +1,12 @@
-import { createMcpHandler } from "agents/mcp/server";
+import { createMcpHandler, type StatelessMcpHandler } from "agents/mcp/server";
 import { createServer } from "./server";
 
 // Created once when the Worker starts. The handler holds no request data:
-// it calls createServer() afresh for each request. Do not export the handler
-// itself as the default export; Wrangler treats a function default export as a class.
-const handler = createMcpHandler(createServer);
+// it calls the factory afresh for each request. The factory passes this handler's
+// `notify` controls into the server, so a tool can announce a change to open
+// subscriptions/listen streams. Do not export the handler as the default export;
+// Wrangler treats a function default export as a class.
+export const handler: StatelessMcpHandler = createMcpHandler(() => createServer(handler.notify));
 
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {

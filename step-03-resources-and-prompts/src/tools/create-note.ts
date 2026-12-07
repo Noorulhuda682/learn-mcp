@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { Note } from "../notes/note";
 import { createNewNote } from "../notes/store";
@@ -23,7 +23,7 @@ const CreateNoteOutput = z.object({
   note: Note.describe("The note that was saved, with its new ID."),
 });
 
-export function registerCreateNote(server: McpServer): void {
+export function registerCreateNote(server: McpServer, notify: ServerNotifier): void {
   server.registerTool(
     "create_note",
     {
@@ -48,6 +48,9 @@ export function registerCreateNote(server: McpServer): void {
           "The note may or may not have been saved. Call list_notes to check before you create it again.",
         );
       }
+      // Tell open subscriptions/listen streams that the resource list changed. Sent only
+      // after the write succeeds, so a client never re-lists before the note exists.
+      notify.resourcesChanged();
       return {
         content: [{ type: "text", text: `Created note ${note.id}: "${note.title}".` }],
         structuredContent: { note },

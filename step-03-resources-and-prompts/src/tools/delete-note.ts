@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/server";
+import type { McpServer, ServerNotifier } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { NoteId } from "../notes/note";
 import { deleteNote } from "../notes/store";
@@ -13,7 +13,7 @@ const DeleteNoteOutput = z.object({
   id: NoteId.describe("The ID of the note that was deleted."),
 });
 
-export function registerDeleteNote(server: McpServer): void {
+export function registerDeleteNote(server: McpServer, notify: ServerNotifier): void {
   server.registerTool(
     "delete_note",
     {
@@ -40,6 +40,8 @@ export function registerDeleteNote(server: McpServer): void {
       if (!deleted) {
         return toolError(`No note has the ID "${id}", so nothing was deleted. Use list_notes to find the right ID.`);
       }
+      // Only a real deletion changes the list, so a repeated delete sends nothing.
+      notify.resourcesChanged();
       return {
         content: [{ type: "text", text: `Deleted note ${id}.` }],
         structuredContent: { deleted: true as const, id },
