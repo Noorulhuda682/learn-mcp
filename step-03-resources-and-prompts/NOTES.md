@@ -6,13 +6,13 @@ Live `/mcp` URL: https://learn-mcp-step-03.noorulhuda682.workers.dev/mcp
 
 I checked the live endpoint with curl: creating a note, reading a note by its `note://` address, listing resources and listing prompts all work. I have not yet checked these in each client. Fill in the results after you test.
 
-| Check                                                                 | Result  |
-| --------------------------------------------------------------------- | ------- |
-| claude.ai: note attached as a resource                                | _to do_ |
-| claude.ai: `summarize_notes` run from the slash menu                  | _to do_ |
-| Claude Desktop: same two checks                                       | _to do_ |
-| ChatGPT (custom MCP server): how it shows resources and prompts today | _to do_ |
-| MCP Inspector: resources and prompts, if a client doesn't show them   | _to do_ |
+| Check                                                                 | Result                                                                                                                                                                                                               |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| claude.ai: note attached as a resource                                | _The "Learn Mcp Step 03" server lists no resources, and it has no saved notes either. Only its four tools (create, list, get, delete notes) are visible to me. So there's currently nothing that could be attached._ |
+| claude.ai: `summarize_notes` run from the slash menu                  | _Yes, the prompt works in claude.ai. The prompt text came through as an attachment, I ran it against the server, and it found and summarized the one test note correctly._                                           |
+| Claude Desktop: same two checks                                       | _works as per above two points /checkes_                                                                                                                                                                             |
+| ChatGPT (custom MCP server): how it shows resources and prompts today | _Notes connector successfully exposed note operations. We tested creating, listing, reading and deleting notes. Resource and prompt visibility not verified._                                                        |
+| MCP Inspector: resources and prompts, if a client doesn't show them   | _We are getting resources and prompts in MCP Inspector_                                                                                                                                                              |
 
 Screenshots go in this step's folder as `claude.png` and `chatgpt.png`, each showing a note attached as a resource and a prompt being run.
 
