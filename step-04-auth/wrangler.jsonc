@@ -4,6 +4,12 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "learn-mcp-step-04",
   "main": "src/index.ts",
+  // Better Auth imports "zod" and the MCP SDK imports "zod/v4". Bundled as two
+  // copies, Zod's lazy schemas fail at startup ("ZodLazy is not a constructor").
+  // This alias makes both imports use one copy. See the step README.
+  "alias": {
+    "zod/v4": "zod"
+  },
   // Pins the runtime behaviour to this date (UTC). Node.js compatibility
   // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
   "compatibility_date": "2026-12-09",
@@ -14,6 +20,17 @@
     {
       "binding": "NOTES",
       "id": "aa20d642478c4808b54b8cf97ebc8173"
+    }
+  ],
+  // The auth database (Better Auth users, sessions, clients and organizations).
+  // D1 holds auth data only; business data goes to Neon from step 5.
+  // Created for this step with:
+  //   npx wrangler d1 create learn-mcp-step-04-auth
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-04-auth",
+      "database_id": "a607cac4-3d00-4b88-98fc-fdb7365e70e2"
     }
   ]
 }

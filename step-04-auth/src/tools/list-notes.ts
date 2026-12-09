@@ -3,6 +3,7 @@ import { z } from "zod";
 import { NoteSummary } from "../notes/note";
 import { listNotes } from "../notes/store";
 import { storageFailure } from "./errors";
+import type { Tenant } from "../tenant/tenant";
 
 const ListNotesInput = z.object({
   limit: z
@@ -26,7 +27,8 @@ const ListNotesOutput = z.object({
   nextCursor: z.string().optional().describe("Pass this as cursor to get the next page. Absent when there are no more notes."),
 });
 
-export function registerListNotes(server: McpServer): void {
+// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+export function registerListNotes(server: McpServer, tenant: Tenant): void {
   server.registerTool(
     "list_notes",
     {

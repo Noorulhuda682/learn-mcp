@@ -1,4 +1,5 @@
 import { exports } from "cloudflare:workers";
+import { signInNewUser } from "./sign-in";
 
 // The MCP endpoint of the Worker under test, called through its own fetch handler.
 export const MCP_URL = "https://example.com/mcp";
@@ -10,13 +11,22 @@ const META = {
   "io.modelcontextprotocol/clientCapabilities": {},
 };
 
-// Sends one MCP request through the Worker's fetch handler.
-function send(id: number, method: string, params: Record<string, unknown>, mcpName?: string): Promise<Response> {
+// One signed-in user for each test file, so every call carries a real access token
+// issued by the server. The first call signs the user in; later calls reuse the token.
+let session: ReturnType<typeof signInNewUser> | undefined;
+export function currentUser() {
+  session ??= signInNewUser();
+  return session;
+}
+
+// Sends one MCP request through the Worker's fetch handler, with the signed-in user's token.
+async function send(id: number, method: string, params: Record<string, unknown>, mcpName?: string): Promise<Response> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "application/json, text/event-stream",
     "MCP-Protocol-Version": "2026-07-28",
     "Mcp-Method": method,
+    Authorization: `Bearer ${(await currentUser()).accessToken}`,
   };
   if (mcpName) headers["Mcp-Name"] = mcpName;
   return exports.default.fetch(

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Note, NoteId } from "../notes/note";
 import { getNote } from "../notes/store";
 import { storageFailure, toolError } from "./errors";
+import type { Tenant } from "../tenant/tenant";
 
 const GetNoteInput = z.object({
   id: NoteId,
@@ -12,7 +13,8 @@ const GetNoteOutput = z.object({
   note: Note.describe("The full note, with its title and body."),
 });
 
-export function registerGetNote(server: McpServer): void {
+// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+export function registerGetNote(server: McpServer, tenant: Tenant): void {
   server.registerTool(
     "get_note",
     {

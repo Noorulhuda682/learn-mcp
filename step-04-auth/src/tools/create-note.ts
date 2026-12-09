@@ -3,6 +3,7 @@ import { z } from "zod";
 import { Note } from "../notes/note";
 import { createNewNote } from "../notes/store";
 import { storageFailure } from "./errors";
+import type { Tenant } from "../tenant/tenant";
 
 const CreateNoteInput = z.object({
   title: z
@@ -23,7 +24,8 @@ const CreateNoteOutput = z.object({
   note: Note.describe("The note that was saved, with its new ID."),
 });
 
-export function registerCreateNote(server: McpServer, notify: ServerNotifier): void {
+// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+export function registerCreateNote(server: McpServer, notify: ServerNotifier, tenant: Tenant): void {
   server.registerTool(
     "create_note",
     {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { NoteId } from "../notes/note";
 import { deleteNote } from "../notes/store";
 import { storageFailure, toolError } from "./errors";
+import type { Tenant } from "../tenant/tenant";
 
 const DeleteNoteInput = z.object({
   id: NoteId,
@@ -13,7 +14,8 @@ const DeleteNoteOutput = z.object({
   id: NoteId.describe("The ID of the note that was deleted."),
 });
 
-export function registerDeleteNote(server: McpServer, notify: ServerNotifier): void {
+// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+export function registerDeleteNote(server: McpServer, notify: ServerNotifier, tenant: Tenant): void {
   server.registerTool(
     "delete_note",
     {
