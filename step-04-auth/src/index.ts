@@ -67,6 +67,14 @@ export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const url = new URL(request.url);
 
+    // Some MCP clients (ChatGPT among them) read the authorization-server metadata from
+    // the bare well-known path, not from the RFC 8414 path that follows the /api/auth
+    // issuer. Serve the same document at both, so no client gets a 404 and stops.
+    if (url.pathname === "/.well-known/oauth-authorization-server") {
+      const metadataUrl = new URL("/api/auth/.well-known/oauth-authorization-server", url);
+      return createAuth(env as AuthEnv).handler(new Request(metadataUrl, request));
+    }
+
     // Better Auth: sign-in, sign-up, the OAuth endpoints (/api/auth/oauth2/*) and
     // the discovery documents (/.well-known/*) that MCP clients read first.
     if (url.pathname.startsWith("/api/auth/") || url.pathname.startsWith("/.well-known/")) {

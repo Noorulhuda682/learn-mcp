@@ -1,4 +1,5 @@
 import { exports } from "cloudflare:workers";
+import { env } from "cloudflare:test";
 
 // Gets a real access token for a new test user by running the OAuth flow the way a
 // client does: register, authorize with PKCE, sign up, pick a company, approve, and
@@ -47,7 +48,11 @@ function queryOf(location: string | null): string {
 export type TestUser = { accessToken: string; userId: string; orgId: string; email: string };
 
 // Signs up a new user, picks their (only) company and returns an access token for it.
-export async function signInNewUser(): Promise<TestUser> {
+// Options for the test user. joinCompany adds the user to an existing company as a
+// member (the test inserts the membership row), then picks that company in the picker.
+export type SignInOptions = { joinCompany?: string };
+
+export async function signInNewUser(options: SignInOptions = {}): Promise<TestUser> {
   const jar: Jar = new Map();
   const email = `learner-${crypto.randomUUID()}@example.com`;
 
@@ -80,12 +85,20 @@ export async function signInNewUser(): Promise<TestUser> {
   // Sign up, then resume the request: the server sends the user to the company picker.
   const signedUp = await call(jar, "POST", "/api/auth/sign-up/email", { name: "Test Learner", email, password: "correct-horse-battery" });
   if (!signedUp.ok) throw new Error(`sign-up failed: ${signedUp.status}`);
+  const newUserId = (await signedUp.json<{ user: { id: string } }>()).user.id;
+  if (options.joinCompany) {
+    await env.AUTH_DB.prepare(
+      'INSERT INTO "member" ("id", "organizationId", "userId", "role", "createdAt") VALUES (?, ?, ?, ?, ?)',
+    )
+      .bind(crypto.randomUUID(), options.joinCompany, newUserId, "member", Date.now())
+      .run();
+  }
   const toPicker = await (await call(jar, "POST", "/api/auth/oauth2/continue", { postLogin: true, oauth_query: loginQuery })).json<{ url: string }>();
   const pickerQuery = queryOf(toPicker.url);
 
   // The picker lists the user's companies and makes one active.
   const companies = await (await call(jar, "GET", "/api/auth/organization/list")).json<{ id: string }[]>();
-  const orgId = companies[0].id;
+  const orgId = options.joinCompany ?? companies[0].id;
   const picked = await call(jar, "POST", "/api/auth/organization/set-active", { organizationId: orgId });
   if (!picked.ok) throw new Error(`set-active failed: ${picked.status}`);
 
@@ -107,4 +120,11 @@ export async function signInNewUser(): Promise<TestUser> {
 
   const claims = JSON.parse(atob(tokens.access_token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
   return { accessToken: tokens.access_token, userId: claims.sub, orgId, email };
+}
+
+// The default signed-in user for a test file, created on first use.
+let defaultSession: Promise<TestUser> | undefined;
+export function currentUser(): Promise<TestUser> {
+  defaultSession ??= signInNewUser();
+  return defaultSession;
 }

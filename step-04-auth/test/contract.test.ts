@@ -10,7 +10,7 @@ describe("tool annotations", () => {
     };
     const byName = Object.fromEntries(body.result.tools.map((t) => [t.name, t]));
 
-    expect(Object.keys(byName).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes"]);
+    expect(Object.keys(byName).sort()).toEqual(["create_note", "delete_note", "get_note", "list_company_members", "list_notes"]);
 
     for (const name of ["list_notes", "get_note"]) {
       expect(byName[name].annotations?.readOnlyHint).toBe(true);

@@ -6,6 +6,7 @@ import {
   type McpServer,
 } from "@modelcontextprotocol/server";
 import { NoteId } from "../notes/note";
+import type { Tenant } from "../tenant/tenant";
 import { DamagedNoteError, getNote, listNotes } from "../notes/store";
 
 // The resource list is not paged in this step. The SDK calls the template's list
@@ -14,14 +15,15 @@ import { DamagedNoteError, getNote, listNotes } from "../notes/store";
 // list_notes pages through all of them.
 const LIST_LIMIT = 50;
 
-export function registerNoteResource(server: McpServer): void {
+// The tenant scopes the resource to one user: a note:// address reads only that user's notes.
+export function registerNoteResource(server: McpServer, tenant: Tenant): void {
   server.registerResource(
     "note",
     new ResourceTemplate("note://{id}", {
       // resources/list calls this. It returns summaries only, never note bodies,
       // so the list stays small enough for a model's context.
       list: async () => {
-        const page = await listNotesOrFail();
+        const page = await listNotesOrFail(tenant);
         return {
           resources: page.notes.map((note) => ({
             uri: `note://${note.id}`,
@@ -50,7 +52,7 @@ export function registerNoteResource(server: McpServer): void {
 
       let note;
       try {
-        note = await getNote(parsed.data);
+        note = await getNote(tenant, parsed.data);
       } catch (err) {
         if (err instanceof DamagedNoteError) {
           // The note exists but cannot be read. This is a server fault, not a bad address.
@@ -73,9 +75,9 @@ export function registerNoteResource(server: McpServer): void {
   );
 }
 
-async function listNotesOrFail() {
+async function listNotesOrFail(tenant: Tenant) {
   try {
-    return await listNotes(LIST_LIMIT);
+    return await listNotes(tenant, LIST_LIMIT);
   } catch (err) {
     console.error("note resource list failed:", err instanceof Error ? err.message : String(err));
     throw new ProtocolError(ProtocolErrorCode.InternalError, "The notes store did not respond. Try the list again.");

@@ -14,7 +14,8 @@ const DeleteNoteOutput = z.object({
   id: NoteId.describe("The ID of the note that was deleted."),
 });
 
-// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+// The tenant (company and user) comes from the verified token, never from the input.
+// The store only reads and writes this user's keys.
 export function registerDeleteNote(server: McpServer, notify: ServerNotifier, tenant: Tenant): void {
   server.registerTool(
     "delete_note",
@@ -31,7 +32,7 @@ export function registerDeleteNote(server: McpServer, notify: ServerNotifier, te
     async ({ id }) => {
       let deleted;
       try {
-        deleted = await deleteNote(id);
+        deleted = await deleteNote(tenant, id);
       } catch (err) {
         return storageFailure(
           "delete_note",

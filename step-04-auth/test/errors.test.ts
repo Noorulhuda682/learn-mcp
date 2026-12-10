@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:workers";
 import { storageFailure } from "../src/tools/errors";
-import { callTool, readReply, type ToolReply } from "./helpers";
+import { callTool, currentUser, readReply, type ToolReply } from "./helpers";
+import { noteKey } from "../src/tenant/keys";
 
 // Every failure below must come back as a normal reply with isError set and a message the
 // model can act on. None may arrive as an HTTP error or a thrown exception.
@@ -45,7 +46,8 @@ describe("missing and damaged notes", () => {
   it("does not report a damaged note as missing, and keeps the other notes listable", async () => {
     const badId = "note_1765000000001_baddbad0";
     // Write invalid JSON straight into KV, as if a value had been corrupted.
-    await env.NOTES.put(`note:${badId}`, "{not json");
+    const user = await currentUser();
+    await env.NOTES.put(noteKey({ userId: user.userId, orgId: user.orgId, role: "admin" }, badId), "{not json");
     const goodCreated = await readReply(
       await callTool(11, "create_note", { title: "Still fine", body: "Other notes keep working." }),
     );

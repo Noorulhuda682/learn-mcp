@@ -13,7 +13,8 @@ const GetNoteOutput = z.object({
   note: Note.describe("The full note, with its title and body."),
 });
 
-// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+// The tenant (company and user) comes from the verified token, never from the input.
+// The store only reads and writes this user's keys.
 export function registerGetNote(server: McpServer, tenant: Tenant): void {
   server.registerTool(
     "get_note",
@@ -28,7 +29,7 @@ export function registerGetNote(server: McpServer, tenant: Tenant): void {
     async ({ id }) => {
       let note;
       try {
-        note = await getNote(id);
+        note = await getNote(tenant, id);
       } catch (err) {
         return storageFailure("get_note", err, "Try the same ID again in a moment.");
       }

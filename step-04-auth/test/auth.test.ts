@@ -66,7 +66,7 @@ describe("sign-in required on /mcp", () => {
     const response = await listTools(2);
     expect(response.status).toBe(200);
     const body = (await response.json()) as { result: { tools: { name: string }[] } };
-    expect(body.result.tools.map((t) => t.name).sort()).toEqual(["create_note", "delete_note", "get_note", "list_notes"]);
+    expect(body.result.tools.map((t) => t.name).sort()).toEqual(["create_note", "delete_note", "get_note", "list_company_members", "list_notes"]);
   });
 });
 
@@ -115,5 +115,21 @@ describe("who the token acts for", () => {
     }
 
     expect((await listTools(4)).status).toBe(200);
+  });
+});
+
+describe("authorization-server metadata at every path a client may try", () => {
+  it("serves the same document at the bare well-known path and the RFC 8414 path", async () => {
+    const bare = await exports.default.fetch(new Request("https://example.com/.well-known/oauth-authorization-server"));
+    const rfc8414 = await exports.default.fetch(
+      new Request("https://example.com/.well-known/oauth-authorization-server/api/auth"),
+    );
+    expect(bare.status).toBe(200);
+    expect(rfc8414.status).toBe(200);
+    const meta = (await bare.json()) as Record<string, unknown>;
+    expect(meta.issuer).toBe("https://example.com/api/auth");
+    expect(meta.client_id_metadata_document_supported).toBe(true);
+    expect((meta.token_endpoint_auth_methods_supported as string[]).includes("none")).toBe(true);
+    expect(meta.registration_endpoint).toBe("https://example.com/api/auth/oauth2/register");
   });
 });

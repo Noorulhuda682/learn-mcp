@@ -27,7 +27,8 @@ const ListNotesOutput = z.object({
   nextCursor: z.string().optional().describe("Pass this as cursor to get the next page. Absent when there are no more notes."),
 });
 
-// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+// The tenant (company and user) comes from the verified token, never from the input.
+// The store only reads and writes this user's keys.
 export function registerListNotes(server: McpServer, tenant: Tenant): void {
   server.registerTool(
     "list_notes",
@@ -42,7 +43,7 @@ export function registerListNotes(server: McpServer, tenant: Tenant): void {
     async ({ limit, cursor }) => {
       let page;
       try {
-        page = await listNotes(limit, cursor);
+        page = await listNotes(tenant, limit, cursor);
       } catch (err) {
         return storageFailure(
           "list_notes",

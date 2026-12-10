@@ -24,7 +24,8 @@ const CreateNoteOutput = z.object({
   note: Note.describe("The note that was saved, with its new ID."),
 });
 
-// Every tool gets the verified tenant. Step 6 uses it to scope every note to its company and user.
+// The tenant (company and user) comes from the verified token, never from the input.
+// The store only reads and writes this user's keys.
 export function registerCreateNote(server: McpServer, notify: ServerNotifier, tenant: Tenant): void {
   server.registerTool(
     "create_note",
@@ -41,7 +42,7 @@ export function registerCreateNote(server: McpServer, notify: ServerNotifier, te
     async ({ title, body }) => {
       let note;
       try {
-        note = await createNewNote(title, body);
+        note = await createNewNote(tenant, title, body);
       } catch (err) {
         // The write may have gone through before the failure, so the model should check before retrying.
         return storageFailure(
