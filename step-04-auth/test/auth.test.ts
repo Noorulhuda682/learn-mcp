@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import { currentRole, resolveTenant } from "../src/tenant/tenant";
+import { createAuth, type AuthEnv } from "../src/auth/create-auth";
 import { MCP_URL, currentUser, listTools } from "./helpers";
 
 // A tools/list request with no token, or with the token given.
@@ -131,5 +132,72 @@ describe("authorization-server metadata at every path a client may try", () => {
     expect(meta.client_id_metadata_document_supported).toBe(true);
     expect((meta.token_endpoint_auth_methods_supported as string[]).includes("none")).toBe(true);
     expect(meta.registration_endpoint).toBe("https://example.com/api/auth/oauth2/register");
+  });
+});
+
+describe("secret and origin settings", () => {
+  // A weak secret is refused when the config is built, before any request is served.
+  it("refuses a secret shorter than 32 characters", () => {
+    expect(() =>
+      createAuth({ BETTER_AUTH_URL: "https://example.com", BETTER_AUTH_SECRET: "too-short" } as AuthEnv),
+    ).toThrow("at least 32 characters");
+  });
+
+  it("refuses the placeholder secret from .dev.vars.example", () => {
+    expect(() =>
+      createAuth({
+        BETTER_AUTH_URL: "https://example.com",
+        BETTER_AUTH_SECRET: "replace-with-a-32-plus-character-secret",
+      } as AuthEnv),
+    ).toThrow("still the placeholder");
+  });
+
+  it("refuses a plain-http public URL", () => {
+    expect(() =>
+      createAuth({
+        BETTER_AUTH_URL: "http://example.com",
+        BETTER_AUTH_SECRET: "a-secret-long-enough-to-pass-the-check",
+      } as AuthEnv),
+    ).toThrow("must be https");
+  });
+
+  it("allows http on localhost, so `npm run dev` works", () => {
+    expect(() =>
+      createAuth({
+        ...(env as unknown as AuthEnv),
+        BETTER_AUTH_URL: "http://localhost:8787",
+        BETTER_AUTH_SECRET: "a-secret-long-enough-to-pass-the-check",
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts a comma-separated list of https identity provider origins", () => {
+    expect(() =>
+      createAuth({
+        BETTER_AUTH_URL: "https://example.com",
+        BETTER_AUTH_SECRET: "a-secret-long-enough-to-pass-the-check",
+        SSO_TRUSTED_IDP_ORIGINS: "https://login.microsoftonline.com, https://acme.okta.com",
+      } as AuthEnv),
+    ).not.toThrow();
+  });
+
+  it("refuses a plain-http identity provider origin", () => {
+    expect(() =>
+      createAuth({
+        BETTER_AUTH_URL: "https://example.com",
+        BETTER_AUTH_SECRET: "a-secret-long-enough-to-pass-the-check",
+        SSO_TRUSTED_IDP_ORIGINS: "http://idp.example.com",
+      } as AuthEnv),
+    ).toThrow("must be https");
+  });
+
+  it("refuses an identity provider entry with a path, because origins are compared whole", () => {
+    expect(() =>
+      createAuth({
+        BETTER_AUTH_URL: "https://example.com",
+        BETTER_AUTH_SECRET: "a-secret-long-enough-to-pass-the-check",
+        SSO_TRUSTED_IDP_ORIGINS: "https://idp.example.com/tenant",
+      } as AuthEnv),
+    ).toThrow("bare origin");
   });
 });

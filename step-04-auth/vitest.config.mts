@@ -17,6 +17,9 @@ export default defineConfig({
           BETTER_AUTH_URL: "https://example.com",
           // A test-only secret. The real one lives in .dev.vars and in `wrangler secret`.
           BETTER_AUTH_SECRET: "test-only-secret-not-used-anywhere-else-0123456789",
+          // The fake identity provider the SSO tests register. Real deployments list
+          // only the IdP origins they have vetted.
+          SSO_TRUSTED_IDP_ORIGINS: "https://idp.acme.com",
           TEST_MIGRATIONS: migrations,
         },
       },

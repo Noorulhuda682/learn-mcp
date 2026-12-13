@@ -3,7 +3,8 @@ import type { McpRequestContext } from "@modelcontextprotocol/server";
 import { requireMcpAuth } from "@better-auth/mcp";
 import { createServer } from "./server";
 import { createAuth, type AuthEnv } from "./auth/create-auth";
-import { choosePage, consentPage, loginPage } from "./auth/pages";
+import { choosePage, consentPage, loginPage, ssoSetupPage } from "./auth/pages";
+import { forbiddenOrigin, originAllowed, preflightResponse, withCors } from "./auth/origin";
 import { resolveTenant, type Tenant } from "./tenant/tenant";
 
 // The MCP server. It is created once at module level, and the factory runs for each
@@ -11,8 +12,15 @@ import { resolveTenant, type Tenant } from "./tenant/tenant";
 // tenantFrom below), so each request's tools act only for that user and company.
 // Do not export the handler as the default export; Wrangler treats a function
 // default export as a class.
-export const handler: StatelessMcpHandler = createMcpHandler((ctx) =>
-  createServer(handler.notify, tenantFrom(ctx)),
+//
+// The handler's own CORS and Origin checks are switched off. They use a hostname
+// allowlist fixed when the handler is created, and this Worker's public origin is
+// only known per request (BETTER_AUTH_URL). src/auth/origin.ts runs in front of the
+// handler instead and compares the full Origin with that URL. The SDK documents
+// allowedOriginHostnames "*" for exactly this case: equivalent validation runs first.
+export const handler: StatelessMcpHandler = createMcpHandler(
+  (ctx) => createServer(handler.notify, tenantFrom(ctx)),
+  { corsOptions: false, allowedOriginHostnames: "*" },
 );
 
 // Reads the tenant that /mcp verified for this request. The MCP handler never sees a
@@ -88,8 +96,20 @@ export default {
     if (url.pathname === "/login") return loginPage(oauthQuery);
     if (url.pathname === "/choose-company") return choosePage(oauthQuery);
     if (url.pathname === "/consent") return consentPage(oauthQuery);
+    // The page a company admin uses to register the company's identity provider.
+    // Better Auth's /api/auth/sso/* endpoints do the work and enforce the rights;
+    // this page only collects the details and shows the DNS record to publish.
+    if (url.pathname === "/sso-setup") return ssoSetupPage();
 
-    if (url.pathname === "/mcp") return protectedMcp(request, env, ctx);
+    if (url.pathname === "/mcp") {
+      // A browser page must come from an origin this server allows (MCP 2026-07-28,
+      // Streamable HTTP: validate Origin, answer 403 when it is present and invalid).
+      // Server-side clients send no Origin and pass. The preflight is answered before
+      // authentication because it carries no token.
+      if (!originAllowed(request, env as AuthEnv)) return forbiddenOrigin();
+      if (request.method === "OPTIONS") return preflightResponse(request);
+      return withCors(await protectedMcp(request, env, ctx), request);
+    }
 
     return new Response("Not found. The MCP endpoint is /mcp.", { status: 404 });
   },
