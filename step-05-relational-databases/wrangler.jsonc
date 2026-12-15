@@ -1,0 +1,45 @@
+{
+  // Wrangler config for this step. Each step deploys as its own Worker,
+  // so this name must stay unique (see AGENTS.md, "Copying a step").
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-05",
+  "main": "src/index.ts",
+  // Better Auth imports "zod" and the MCP SDK imports "zod/v4". Bundled as two
+  // copies, Zod's lazy schemas fail at startup ("ZodLazy is not a constructor").
+  // This alias makes both imports use one copy. See the step README.
+  "alias": {
+    "zod/v4": "zod"
+  },
+  // Pins the runtime behaviour to this date (UTC). Node.js compatibility
+  // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
+  "compatibility_date": "2026-12-15",
+  // The notes namespace. Created for this step with:
+  //   npx wrangler kv namespace create learn-mcp-step-05-notes
+  // Each step has its own namespace so no step shares notes with another.
+  "kv_namespaces": [
+    {
+      "binding": "NOTES",
+      "id": "placeholder-step-05-notes-id"
+    }
+  ],
+  // The auth database (Better Auth users, sessions, clients and organizations).
+  // D1 holds auth data only; business data goes to Neon from step 5.
+  // Created for this step with:
+  //   npx wrangler d1 create learn-mcp-step-05-auth
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-05-auth",
+      "database_id": "placeholder-step-05-auth-id"
+    }
+  ],
+  // Neon business database. Created for this step with:
+  //   npx wrangler d1 create learn-mcp-step-05-auth  (already done above)
+  //   npx neon branch create step-05 main
+  // The DATABASE_URL secret is set temporarily until the server moves to Hyperdrive.
+  "neon": {
+    "branch_name": "step-05",
+    "connection_string": "postgres://neondb_owner:placeholder@ep?.?.?.?.us-east-2.aws.neon.tech/neondb?sslmode=require",
+    "query_caching": false
+  }
+}
