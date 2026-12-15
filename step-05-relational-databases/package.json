@@ -1,7 +1,7 @@
 {
   "name": "learn-mcp-step-05",
   "version": "1.0.0",
-  "description": "Step 04: authorization with Better Auth and D1 for a notes server on Cloudflare Workers",
+  "description": "Step 05: relational databases with Neon Postgres and Better Auth on Cloudflare Workers",
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
