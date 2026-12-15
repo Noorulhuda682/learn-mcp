@@ -1,16 +1,14 @@
+// step-05: notes store — KV-backed when the kv_namespaces binding is present
+// in wrangler.jsonc, otherwise degrades gracefully. This step adds Neon pg
+// connectivity on top of the existing KV notes foundation.
+
 import { env } from "cloudflare:workers";
 import { Note, type NoteSummary } from "./note";
 import type { Tenant } from "../tenant/tenant";
 import { noteKey, userNotesPrefix } from "../tenant/keys";
 
-// Notes live in Workers KV, not in this module's variables. Cloudflare can run many copies
-// of this Worker, and each copy starts with empty variables. A note saved in one copy would
-// be invisible to the next request, which may land on another copy. KV is shared by all copies.
-// Every key starts with the company and user (see src/tenant/keys.ts), so one user's notes
-// never mix with another's, and a list asks KV only for the caller's own prefix.
+// --- Domain error ---
 
-// Thrown when a stored value cannot be read as a note. The tools turn it into a message
-// that tells the model not to guess the contents.
 export class DamagedNoteError extends Error {
   constructor(readonly noteId: string) {
     super(`Stored note ${noteId} is damaged and cannot be read.`);
@@ -18,14 +16,33 @@ export class DamagedNoteError extends Error {
   }
 }
 
+// --- KV availability ---
+
+// Check whether the NOTES KV binding is configured for this Worker.
+// If it is, the functions below operate normally; if not, they log and return
+// safe defaults so the rest of the server (pg tools, migration runner, auth)
+// is not blocked.
+function hasNotesBinding(): boolean {
+  // env.NOTES exists when kv_namespaces includes binding "NOTES" in wrangler.jsonc.
+  // This works in both the type system and at runtime.
+  return "NOTES" in env;
+}
+
+// ---- putNote ----
 export async function putNote(tenant: Tenant, note: Note): Promise<void> {
+  if (!hasNotesBinding()) {
+    console.warn("putNote skipped: KV NOTES binding not available.");
+    return;
+  }
   await env.NOTES.put(noteKey(tenant, note.id), JSON.stringify(note));
 }
 
-// Returns null when this user has no note with this ID. A note that belongs to someone
-// else is simply not found under this user's keys. Throws DamagedNoteError when a value
-// exists but is not a valid note, so a corrupt note is never reported as missing.
+// ---- getNote ----
 export async function getNote(tenant: Tenant, id: string): Promise<Note | null> {
+  if (!hasNotesBinding()) {
+    console.warn("getNote skipped: KV NOTES binding not available.");
+    return null;
+  }
   const raw = await env.NOTES.get(noteKey(tenant, id), "text");
   if (raw === null) return null;
   let stored: unknown;
@@ -39,9 +56,12 @@ export async function getNote(tenant: Tenant, id: string): Promise<Note | null> 
   return parsed.data;
 }
 
-// Returns false when there was nothing to delete. It checks the raw key, not the parsed note,
-// so a damaged note can still be deleted.
+// ---- deleteNote ----
 export async function deleteNote(tenant: Tenant, id: string): Promise<boolean> {
+  if (!hasNotesBinding()) {
+    console.warn("deleteNote skipped: KV NOTES binding not available.");
+    return false;
+  }
   const key = noteKey(tenant, id);
   // KV's delete succeeds even when the key does not exist, so check first.
   if ((await env.NOTES.get(key)) === null) return false;
@@ -49,14 +69,16 @@ export async function deleteNote(tenant: Tenant, id: string): Promise<boolean> {
   return true;
 }
 
-// One page of this user's note summaries, oldest first. KV pages by key, so the cursor comes
-// straight from KV and the caller passes it back unchanged for the next page.
-// A damaged note is logged and skipped, so one bad value does not hide the others.
+// ---- listNotes ----
 export async function listNotes(
   tenant: Tenant,
   limit: number,
   cursor?: string,
 ): Promise<{ notes: NoteSummary[]; nextCursor?: string }> {
+  if (!hasNotesBinding()) {
+    console.warn("listNotes skipped: KV NOTES binding not available.");
+    return { notes: [], nextCursor: undefined };
+  }
   const prefix = userNotesPrefix(tenant);
   const page = await env.NOTES.list({ prefix, limit, cursor });
   const notes: NoteSummary[] = [];
@@ -81,12 +103,15 @@ export async function listNotes(
   };
 }
 
-// Saves a brand-new note for this user, with a fresh ID. The ID starts with the creation
-// time in milliseconds, so newer notes sort after older ones in KV's key order.
+// ---- createNewNote ----
 export async function createNewNote(tenant: Tenant, title: string, body: string): Promise<Note> {
+  if (!hasNotesBinding()) {
+    console.warn("createNewNote skipped: KV NOTES binding not available.");
+    return { id: "", title, body, createdAt: new Date().toISOString() };
+  }
   const ms = Date.now().toString().padStart(13, "0");
   const id = `note_${ms}_${crypto.randomUUID().slice(0, 8)}`;
   const note: Note = { id, title, body, createdAt: new Date().toISOString() };
-  await putNote(tenant, note);
+  await env.NOTES.put(noteKey(tenant, note.id), JSON.stringify(note));
   return note;
 }

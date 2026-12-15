@@ -6,6 +6,12 @@ import { createAuth, type AuthEnv } from "./auth/create-auth";
 import { choosePage, consentPage, loginPage, ssoSetupPage } from "./auth/pages";
 import { forbiddenOrigin, originAllowed, preflightResponse, withCors } from "./auth/origin";
 import { resolveTenant, type Tenant } from "./tenant/tenant";
+import { Pool } from "pg";
+
+// Module-level pool initialized once the DATABASE_URL is available (in the fetch
+// handler below). pg's internal connection pooling means one pool serves all
+// requests without creating a new connection for each tool call.
+let pool: Pool | undefined;
 
 // The MCP server. It is created once at module level, and the factory runs for each
 // request. The factory takes the verified tenant from the request's authInfo (see
@@ -73,6 +79,23 @@ function protectedMcp(request: Request, env: Env, ctx: ExecutionContext): Promis
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    // Initialize the Neon pg pool once, using the DATABASE_URL from env.
+    // This runs on every warm start; after the first request the pool is reused.
+    if (!pool && env.DATABASE_URL) {
+      pool = new Pool({ connectionString: env.DATABASE_URL });
+      // Log pool-level errors so they don't become unhandled request failures.
+      pool.on("error", (err) => {
+        console.error("Neon pg pool error:", err);
+      });
+      // Attach an error listener to every client connection the pool hands out,
+      // so a dropped connection during a query does not become an unhandled rejection.
+      pool.on("connect", (client) => {
+        client.on("error", (err) => {
+          console.error("Neon pg client error (connection dropped):", err);
+        });
+      });
+    }
+
     const url = new URL(request.url);
 
     // Some MCP clients (ChatGPT among them) read the authorization-server metadata from

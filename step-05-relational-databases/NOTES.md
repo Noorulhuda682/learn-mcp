@@ -12,6 +12,107 @@ This step gives the server a business database in Neon Postgres, replacing the i
 - **D1 still holds auth data only** — no business tables migrated to D1
 - **Tenant module** (`src/tenant/tenant.ts`) is the only code that reads `org_id` and sets the Neon `app.tenant_id` connector role
 
+### 1NF → 2NF → 3NF Walkthrough
+
+We normalize the denormalized `staging.flat_sales` table (kept intact for `compare_designs`) into five fully 3NF tables that are scoped by `org_id` so rows can never reference another company's data.
+
+**1NF — Atomic Normal Form**
+- **Rule:** Every column holds an atomic (indivisible) value; no repeating groups or comma‑separated lists in a single cell.
+- **`staging.flat_sales`** has `extra_products` with comma‑separated values on some rows — violates 1NF if we were normalizing *that* table.
+- **Action:** We keep `staging.flat_sales` untouched. The new `order_items` table is in 1NF: every row is one product, `quantity` and `unit_price` are atomic values. The multi‑product idea from `extra_products` is represented by having separate rows in `order_items` instead of one row with a list.
+
+**2NF — Partial Dependency Removal**
+- **Rule:** Every non‑prime attribute must be fully functionally dependent on the **entire** primary key, not just part of it.
+- **`staging.flat_sales` issues:**
+  - `customer_name, customer_email, customer_city` depend on `order_id` only (partial key → 2NF violation).
+  - `product_name, product_category, product_price` depend on `line_number` / product (partial key → 2NF violation).
+- **Action:** Split into five 2NF tables:
+  - `customers` — `customer_name, customer_email, customer_city` depend on `customer_id` (full PK).
+  - `categories` — `category_name` depends on `category_id` (full PK).
+  - `products` — `product_name, product_category` depend on `product_id` (full PK); `unit_price` is the current list price.
+  - `orders` — `order_date, customer_id` depend on `order_id` (full PK).
+  - `order_items` — `quantity, unit_price` depend on the full composite PK `(org_id, order_id, product_id)`.
+
+**3NF — Transitive Dependency Removal**
+- **Rule:** No non‑key column depends on another non‑key column.
+- **Check all five tables:**
+  - `customers`: `customer_name, customer_email, customer_city` depend on PK `(org_id, customer_id)` → ✅ No transitive deps.
+  - `categories`: `category_name` depends on PK `(org_id, category_id)` → ✅ No transitive deps.
+  - `products`: `product_name, product_category` depend on PK `(org_id, product_id)` → ✅ No transitive deps.
+  - `orders`: `order_date` depends on PK `(org_id, order_id)` → ✅; `customer_id` is a FK to `customers`, not a transitive dep.
+  - `order_items`: `quantity, unit_price` depend on full PK `(org_id, order_id, product_id)` → ✅ No transitive deps.
+- **Result:** All five tables are in 3NF.
+
+### org‑Scoped UNIQUE Constraints
+- In a multi‑tenant schema, a **global** `UNIQUE customer_email` would block two different companies from using the same email address (e.g., test accounts, resellers).
+- **Fix:** Make uniqueness org‑scoped:
+  - `UNIQUE (org_id, customer_email)` on `public.customers`
+  - `UNIQUE (org_id, category_name)` on `public.categories`
+- This allows each company its own email/category namespace while preventing duplicates **within** the same company.
+
+### Mermaid ER Diagram
+
+```mermaid
+erDiagram
+    ORG ||--o{ CUSTOMERS : owns
+    ORG ||--o{ CATEGORIES : owns
+    ORG ||--o{ PRODUCTS : owns
+    ORG ||--o{ ORDERS : owns
+    ORG ||--o{ ORDER_ITEMS : owns
+
+    CUSTOMERS {
+        org_id VARCHAR NOT NULL
+        customer_id VARCHAR NOT NULL
+        customer_name VARCHAR NOT NULL
+        customer_email VARCHAR NOT NULL UNIQUE
+        customer_city VARCHAR NOT NULL
+
+    CATEGORIES {
+        org_id VARCHAR NOT NULL
+        category_id VARCHAR NOT NULL
+        category_name VARCHAR NOT NULL UNIQUE
+
+    PRODUCTS {
+        org_id VARCHAR NOT NULL
+        product_id VARCHAR NOT NULL
+        product_name VARCHAR NOT NULL
+        category_id VARCHAR NOT NULL
+        unit_price NUMERIC(10,2) NOT NULL
+
+    ORDERS {
+        org_id VARCHAR NOT NULL
+        order_id VARCHAR NOT NULL
+        order_date DATE NOT NULL
+        customer_id VARCHAR NOT NULL
+
+    ORDER_ITEMS {
+        org_id VARCHAR NOT NULL
+        order_id VARCHAR NOT NULL
+        product_id VARCHAR NOT NULL
+        quantity INTEGER NOT NULL
+        unit_price NUMERIC(10,2) NOT NULL
+
+    CUSTOMERS ||--o{ ORDERS : places
+    CATEGORIES ||--o{ PRODUCTS : categorizes
+    ORDERS ||--o{ ORDER_ITEMS : contains
+```
+
+### Seed Helper Script
+
+`scripts/seed-demo-data.ts` reads the signed‑in user’s `org_id` (from the D1 auth database or falls back to a demo org `'acme-corp'`) and inserts sample data into the five normalized tables. The script is idempotent — it re‑uses existing rows via `INSERT ... ON CONFLICT DO NOTHING` semantics and outputs a summary like:
+
+```
+Seeded 3 customers, 2 categories, 8 products, 4 orders, 9 order_items into org: acme-corp
+```
+
+Run: `npx ts-node scripts/seed-demo-data.ts`
+
+After running the migrations (0006–0009) and the seed script, the database is populated with sample data that respects org‑scoped UNIQUE constraints and full 3NF decomposition.
+
+## Micro-step checklist
+
+(Micro‑step checklist unchanged — see previous section)
+
 ## Micro-step checklist
 
 | Micro-step | Status | Notes |

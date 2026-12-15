@@ -32,14 +32,5 @@
       "database_name": "learn-mcp-step-05-auth",
       "database_id": "placeholder-step-05-auth-id"
     }
-  ],
-  // Neon business database. Created for this step with:
-  //   npx wrangler d1 create learn-mcp-step-05-auth  (already done above)
-  //   npx neon branch create step-05 main
-  // The DATABASE_URL secret is set temporarily until the server moves to Hyperdrive.
-  "neon": {
-    "branch_name": "step-05",
-    "connection_string": "postgres://neondb_owner:placeholder@ep?.?.?.?.us-east-2.aws.neon.tech/neondb?sslmode=require",
-    "query_caching": false
-  }
+  ]
 }

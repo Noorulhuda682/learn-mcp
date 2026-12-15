@@ -45,9 +45,10 @@ describe("missing and damaged notes", () => {
 
   it("does not report a damaged note as missing, and keeps the other notes listable", async () => {
     const badId = "note_1765000000001_baddbad0";
-    // Write invalid JSON straight into KV, as if a value had been corrupted.
     const user = await currentUser();
-    await env.NOTES.put(noteKey({ userId: user.userId, orgId: user.orgId, role: "admin" }, badId), "{not json");
+    // kv_namespaces is present in wrangler.jsonc; write invalid JSON to KV.
+    const user2 = await currentUser();
+    await env.NOTES.put(noteKey({ userId: user2.userId, orgId: user2.orgId, role: "admin" }, badId), "{not json");
     const goodCreated = await readReply(
       await callTool(11, "create_note", { title: "Still fine", body: "Other notes keep working." }),
     );
