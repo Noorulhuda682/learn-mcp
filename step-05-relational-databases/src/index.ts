@@ -8,24 +8,12 @@ import { forbiddenOrigin, originAllowed, preflightResponse, withCors } from "./a
 import { resolveTenant, type Tenant } from "./tenant/tenant";
 import { Pool } from "pg";
 
-// Module-level pool initialized once the DATABASE_URL is available (in the fetch
-// handler below). pg's internal connection pooling means one pool serves all
-// requests without creating a new connection for each tool call.
+// Pool is initialized lazily inside the fetch handler when DATABASE_URL is available.
+// This avoids issues with createMcpHandler not having access to env.
 let pool: Pool | undefined;
 
-// The MCP server. It is created once at module level, and the factory runs for each
-// request. The factory takes the verified tenant from the request's authInfo (see
-// tenantFrom below), so each request's tools act only for that user and company.
-// Do not export the handler as the default export; Wrangler treats a function
-// default export as a class.
-//
-// The handler's own CORS and Origin checks are switched off. They use a hostname
-// allowlist fixed when the handler is created, and this Worker's public origin is
-// only known per request (BETTER_AUTH_URL). src/auth/origin.ts runs in front of the
-// handler instead and compares the full Origin with that URL. The SDK documents
-// allowedOriginHostnames "*" for exactly this case: equivalent validation runs first.
 export const handler: StatelessMcpHandler = createMcpHandler(
-  (ctx) => createServer(handler.notify, tenantFrom(ctx)),
+  (ctx) => createServer(handler.notify, tenantFrom(ctx), pool),
   { corsOptions: false, allowedOriginHostnames: "*" },
 );
 
@@ -51,13 +39,14 @@ function notAMember(): Response {
 // /mcp, behind sign-in. requireMcpAuth checks the bearer token (signature, issuer,
 // audience and the mcp:tools scope) and answers a missing or bad token with a 401
 // that points to the discovery document. Then the tenant is looked up in D1, so a
-// removed member is refused on this very call.
+// removed member loses access on their next call.
 function protectedMcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const auth = createAuth(env as AuthEnv);
   const origin = (env as AuthEnv).BETTER_AUTH_URL;
   return requireMcpAuth(
     auth,
     async (req, claims) => {
+      if (!env.AUTH_DB) return notAMember();
       const tenant = await resolveTenant(env.AUTH_DB, claims);
       if (!tenant) return notAMember();
       // The verified token goes to the MCP handler as authInfo, not through headers
@@ -79,21 +68,9 @@ function protectedMcp(request: Request, env: Env, ctx: ExecutionContext): Promis
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    // Initialize the Neon pg pool once, using the DATABASE_URL from env.
-    // This runs on every warm start; after the first request the pool is reused.
+    // Initialize pool lazily on first request when DATABASE_URL is available
     if (!pool && env.DATABASE_URL) {
       pool = new Pool({ connectionString: env.DATABASE_URL });
-      // Log pool-level errors so they don't become unhandled request failures.
-      pool.on("error", (err) => {
-        console.error("Neon pg pool error:", err);
-      });
-      // Attach an error listener to every client connection the pool hands out,
-      // so a dropped connection during a query does not become an unhandled rejection.
-      pool.on("connect", (client) => {
-        client.on("error", (err) => {
-          console.error("Neon pg client error (connection dropped):", err);
-        });
-      });
     }
 
     const url = new URL(request.url);

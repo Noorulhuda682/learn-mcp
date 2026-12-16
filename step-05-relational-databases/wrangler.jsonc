@@ -18,8 +18,8 @@
   // Each step has its own namespace so no step shares notes with another.
   "kv_namespaces": [
     {
-      "binding": "NOTES",
-      "id": "placeholder-step-05-notes-id"
+      "binding": "learn_mcp_step_05_notes",
+      "id": "458b44f5f0a04fe4b04742886827db71"
     }
   ],
   // The auth database (Better Auth users, sessions, clients and organizations).
@@ -30,7 +30,20 @@
     {
       "binding": "AUTH_DB",
       "database_name": "learn-mcp-step-05-auth",
-      "database_id": "placeholder-step-05-auth-id"
+      "database_id": "4b240d31-998b-4d2d-99a4-c00b93d4021a"
     }
-  ]
+  ],
+  // Development environment configuration.
+  // .dev.vars will be loaded for the "dev" environment, and secrets put with
+  // --env dev will be associated with this environment.
+  "env": {
+    "dev": {
+      "kv_namespaces": [
+        {
+          "binding": "learn_mcp_step_05_notes",
+          "id": "458b44f5f0a04fe4b04742886827db71"
+        }
+      ]
+    }
+  }
 }

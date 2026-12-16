@@ -6,6 +6,10 @@ import { registerListNotes } from "./tools/list-notes";
 import { registerListCompanyMembers } from "./tools/list-company-members";
 import { registerNoteResource } from "./resources/note-resource";
 import { registerSummarizeNotes } from "./prompts/summarize-notes";
+import { registerDescribeSchema } from "./tools/describe-schema";
+import { registerAnswerBusinessQuestion } from "./tools/answer-business-question";
+import { registerCompareDesigns } from "./tools/compare-designs";
+import type { Pool } from "pg";
 import type { Tenant } from "./tenant/tenant";
 
 // Builds a brand-new MCP server for one request. createMcpHandler calls this for every
@@ -14,8 +18,16 @@ import type { Tenant } from "./tenant/tenant";
 // `notify` is the handler's own notifier. Tools use it to announce changes to the
 // resource list; see index.ts for why it comes in as an argument.
 // `tenant` is the verified user, company and role for this request (see src/tenant/tenant.ts).
-// Every tool and resource gets it, so no tool needs a user or company ID from its input.
-export function createServer(notify: ServerNotifier, tenant: Tenant): McpServer {
+// `pool` is an optional pg pool from the DATABASE_URL env var. Every tool and resource
+// gets it, so no tool ever needs to create its own connection.
+// Every tool and resource gets a `Tenant` object (`{ userId, orgId, role }`) — no tool
+// ever reads a company or user ID from its input. The tenant is always re-checked from D1
+// before consequential actions, so a removed or demoted member loses access on their next call.
+export function createServer(
+  notify: ServerNotifier,
+  tenant: Tenant,
+  pool?: Pool,
+): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-05", version: "1.0.0" });
   registerListNotes(server, tenant);
   registerGetNote(server, tenant);
@@ -24,5 +36,8 @@ export function createServer(notify: ServerNotifier, tenant: Tenant): McpServer 
   registerListCompanyMembers(server, tenant);
   registerNoteResource(server, tenant);
   registerSummarizeNotes(server);
+  registerDescribeSchema(server, tenant, pool);
+  registerAnswerBusinessQuestion(server, tenant, pool);
+  registerCompareDesigns(server, tenant);
   return server;
 }
