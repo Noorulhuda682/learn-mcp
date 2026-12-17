@@ -1,0 +1,15 @@
+# Step 06: Update these values for your deployment.
+# DATABASE_URL should point to your Hyperdrive endpoint, not directly to Neon.
+# Format: postgresql://user:password@hyperdrive-host/neondb?sslmode=require
+DATABASE_URL=postgres://neondb_owner:placeholder@ep?.?.?.?.hyperdrive.cloudflare-tunnel.dev/neondb?sslmode=require
+BETTER_AUTH_URL=http://localhost:8787
+BETTER_AUTH_SECRET=replace-with-a-32-plus-character-secret
+# Optional: other browser origins allowed to call /mcp, comma separated. Leave it out
+# unless you host a web client yourself; claude.ai, Claude Desktop and ChatGPT send no
+# Origin header. The server's own origin is always allowed.
+# ALLOWED_ORIGINS=https://app.example.com
+# Optional: identity provider origins whose OIDC discovery document this server may
+# fetch, comma separated. A company admin can register an OIDC provider only when its
+# origin is listed here (SAML needs no server-side fetch). List only IdP origins you
+# have vetted, such as your customers' Microsoft Entra ID or Okta tenants.
+# SSO_TRUSTED_IDP_ORIGINS=https://login.microsoftonline.com,https://acme.okta.com

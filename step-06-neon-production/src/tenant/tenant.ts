@@ -1,0 +1,60 @@
+// The tenant module. It is the only code that reads the company membership table,
+// and the only code that decides who a request acts for. Tools never read a company
+// or user ID from their input; they receive a Tenant that this module built.
+
+// The two company roles this bootcamp uses (see create-auth.ts).
+export type Role = "admin" | "member";
+
+// Who is calling, and for which company, as this request sees them.
+export type Tenant = {
+  userId: string;
+  orgId: string;
+  role: Role;
+};
+
+// Looks up the user's role in the company right now, from D1. It runs on every
+// request, so a removed or demoted member loses access on their next call, even if
+// their token has not expired yet. Returns null when the user is not a member.
+export async function currentRole(db: D1Database, userId: string, orgId: string): Promise<Role | null> {
+  const row = await db
+    .prepare('SELECT "role" FROM "member" WHERE "organizationId" = ? AND "userId" = ?')
+    .bind(orgId, userId)
+    .first<{ role: string }>();
+  if (!row) return null;
+  // Better Auth can store several roles as "admin,member". The higher one wins.
+  const roles = row.role.split(",").map((r) => r.trim());
+  if (roles.includes("admin")) return "admin";
+  if (roles.includes("member")) return "member";
+  return null;
+}
+
+// Builds the tenant for a verified token. The user ID (sub) and company (orgId)
+// come only from the token's claims. The role is always read fresh from D1.
+export async function resolveTenant(
+  db: D1Database,
+  claims: Record<string, unknown>,
+): Promise<Tenant | null> {
+  const userId = typeof claims.sub === "string" ? claims.sub : "";
+  const orgId = typeof claims.orgId === "string" ? claims.orgId : "";
+  if (!userId || !orgId) return null;
+  const role = await currentRole(db, userId, orgId);
+  return role ? { userId, orgId, role } : null;
+}
+
+// Opens a database transaction, sets the company ID per-transaction via
+// set_config('app.tenant_id', $1, true), runs the provided async function,
+// and commits. This ensures the company setting does not leak across requests
+// on pooled Hyperdrive connections.
+export async function forTenant(
+  pool: Pool,
+  tenant: Tenant,
+  fn: (client: pg.Client) => Promise<unknown>,
+): Promise<unknown> {
+  const client = await pool.connect();
+  try {
+    await client.query("SET LOCAL app.tenant_id = $1, true", [tenant.orgId]);
+    return await fn(client);
+  } finally {
+    client.release();
+  }
+}

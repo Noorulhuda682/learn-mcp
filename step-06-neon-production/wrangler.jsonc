@@ -1,0 +1,63 @@
+{
+  // Wrangler config for this step. Each step deploys as its own Worker,
+  // so this name must stay unique (see AGENTS.md, "Copying a step").
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-06",
+  "main": "src/index.ts",
+  // Better Auth imports "zod" and the MCP SDK imports "zod/v4". Bundled as two
+  // copies, Zod's lazy schemas fail at startup ("ZodLazy is not a constructor").
+  // This alias makes both imports use one copy. See the step README.
+  "alias": {
+    "zod/v4": "zod"
+  },
+  // Pins the runtime behaviour to this date (UTC). Node.js compatibility
+  // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
+  "compatibility_date": "2026-12-17",
+  // The notes namespace. Created for this step with:
+  //   npx wrangler kv namespace create learn-mcp-step-06-notes
+  // Each step has its own namespace so no step shares notes with another.
+  "kv_namespaces": [
+    {
+      "binding": "learn_mcp_step_06_notes",
+      "id": ""
+    }
+  ],
+  // The auth database (Better Auth users, sessions, clients and organizations).
+  // D1 holds auth data only; business data goes to Neon from step 5.
+  // Created for this step with:
+  //   npx wrangler d1 create learn-mcp-step-06-auth
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-06-auth",
+      "database_id": ""
+    }
+  ],
+  // Hyperdrive config. The Worker reaches Neon only through Hyperdrive
+  // and holds no direct connection string. query_caching is off to prevent
+  // cached queries (which don't see the app.tenant_id setting) from leaking
+  // one company's rows to another (book lesson 19.10).
+  // Created with: npx wrangler hyperdrive create learn-mcp-step-06
+  //   then: npx wrangler hyperdrive bind learn-mcp-step-06 <neon-branch-url>
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "",
+      "localConnectionString": "",
+      "remote": false
+    }
+  ],
+  // Development environment configuration.
+  // .dev.vars will be loaded for the "dev" environment, and secrets put with
+  // --env dev will be associated with this environment.
+  "env": {
+    "dev": {
+      "kv_namespaces": [
+        {
+          "binding": "learn_mcp_step_06_notes",
+          "id": ""
+        }
+      ]
+    }
+  }
+}

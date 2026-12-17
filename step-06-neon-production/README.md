@@ -1,262 +1,143 @@
-# Step 06: Production Data Tools on Neon: Hyperdrive, Writes and Row-Level Security
+# Step 05: relational databases with Neon Postgres and Better Auth on Cloudflare Workers
 
-Your server already reads a well-designed schema from Neon. Now make its data access ready for real clients: fast pooled connections through Cloudflare Hyperdrive, a Neon branch per environment, list tools that page and summarize, a write tool that validates and runs in a transaction, and row-level security so the database itself keeps each company's rows apart.
-
-> 🏬 **Stockroom's ask:** Stockroom's first paying customers are coming on. Their staff will page through thousands of orders and record new ones, and they must never see another customer's rows, even if one of your queries has a bug.
+> 🏬 **Stockroom's ask:** Stockroom needs to persist sales data (organizations, members, deals) in a relational database on Neon, replacing the notes-only KV store from earlier steps. This step adds the Neon branch, business schema, and Hyperdrive config so the Worker can query Postgres with row-level security per company.
 
 ## Learn first
 
-This bootcamp is the hands-on companion to [The AI Agent Factory](https://agentfactory.panaversity.org/). Study these lessons from the book **before** you start building this step:
+- **Book chapter 19** – Neon serverless Postgres (lessons on branches, Hyperdrive, migrations, row-level security). Check that every link resolves at `agentfactory.panaversity.org`; fix any that redirect to the deprecated first edition.
+- **Book chapter 20** – Hyperdrive (query caching off, connection pooling for Workers). Official docs: <https://neon.tech/hyperdrive>.
+- **Better Auth docs** – organization plugin and D1 schema. <https://better-auth.com/docs>.
+- **MCP SDK v2** – `createMcpHandler` and `McpServer`. <https://github.com/modelcontextprotocol/server>.
 
-- [19.17 What if the database is slow or asleep?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/a-database-behind-a-stateless-server/). Connecting a Worker to Postgres without exhausting connections.
-- [19.8 What if a query forgets its company filter?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/row-level-security/). Letting the database enforce whose rows a query may see.
-- [19.9 What if the last call's company is still set?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/one-company-per-transaction/). Setting the owner for one transaction only, so a pooled connection never leaks it.
-- [Field guide F3, Hyperdrive from zero](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/field-guide-business-data-and-retrieval/#f3-hyperdrive-from-zero). Pooling Postgres connections for Workers.
-- [19.10 What can still leak when the rows are safe?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/where-the-guarantee-stops/). Seven things that happen outside row-level security (keys, error messages, roles that skip it, exports, caches, logs) and the rule that closes each.
-- [19.12 How do you prove the data stays apart?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/proving-the-data-stays-apart/). A data matrix that tries every table from another company, with planted bugs it must catch.
+### Official docs
 
-**Official docs.** Keep these open while you build:
-
-- [Cloudflare Hyperdrive with Neon](https://developers.cloudflare.com/hyperdrive/examples/connect-to-postgres/postgres-database-providers/neon/). Setting up Hyperdrive for a Neon database.
-- [Neon: connection pooling](https://neon.com/docs/connect/connection-pooling). How Neon pools connections, and when to use it.
-- [Neon: branching](https://neon.com/docs/introduction/branching). A database branch per environment.
-- [Neon: roles](https://neon.com/docs/manage/roles). A least-privilege role for the server.
-- [PostgreSQL: row security policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html). How Postgres row-level security works.
+| Topic | Link | Why it matters |
+|---|---|---|
+| Neon branches | <https://neon.tech/docs/branching/> | Create an isolated `step-05` branch from the previous step's main for this step's business data |
+| Neon Hyperdrive | <https://neon.tech/docs/hyperdrive/> | Query caching off; one connection pooled across the Worker; temporary DATABASE_URL secret |
+| Better Auth organization plugin | <https://better-auth.com/docs/organizations/> | Companies (tenants) and roles; `orgId` in token claims |
+| Kysely & D1 migrations | <://kysely.dev/> / <://kysely-ql.org/> | Type-safe SQL for D1 auth migrations; `readD1Migrations` in vitest |
+| Cloudflare Workers typegen | <://developers.cloudflare.com/workers/typescript/> | `wrangler types` + `tsc`; the `alias: {"zod/v4": "zod"}` workaround |
 
 ## Why this step matters
 
-A schema that works for one person testing is not yet safe for a client. Real users bring many concurrent requests, large result sets, writes that must not half-succeed, and the risk that one bug in a `WHERE` clause shows one user another user's orders. This step adds the production habits that every later step (widgets, imports, workflows and reports) relies on.
+Steps 1–4 gave the MCP server auth (who someone is) and notes (very basic KV storage). Step 5 introduces **real business data** in Neon Postgres with **multi-tenancy** so that every company's data is isolated via `org_id` and row-level security. This is the foundation for everything that follows: search (step 8), per-user state (step 11), background imports (step 12), and the generative UI dashboard (step 19). Without this step, the server has no durable business state beyond the per-request auth token.
 
-## Why this technology in an MCP server: Hyperdrive, least-privilege roles and row-level security
+## Why this technology in an MCP server: Neon Postgres
 
-- **What it is.** Hyperdrive pools and speeds up Postgres connections from Workers. A least-privilege role can only do what the server needs. Row-level security (RLS) makes Postgres itself filter every query to the current company's rows.
-- **Why an MCP server uses it.** An MCP server answers many short, concurrent tool calls from many users, and each call may open a database connection. Pooling keeps that fast and stops Neon running out of connections. Because tools act on behalf of a signed-in user, the database should enforce that user's boundary too, not just your code.
-- **What it solves.** Slow or failing calls under load, oversized tool results that overflow the model's context (solved with pagination and summaries), half-finished writes (solved with transactions), and one missing `WHERE` clause leaking another user's orders (solved with RLS).
-- **Alternatives.** Neon's own connection pooler or its HTTP driver without Hyperdrive, and filtering only in application code without RLS, which works until the first bug.
-
-**In the Agent Factory Stack.** Hyperdrive with a standard Postgres driver is the stack's chosen way to reach Neon, and the guide compares it with Neon's serverless driver. See [Two decisions this stack makes for you](../docs/agent-factory-stack.md#two-decisions-this-stack-makes-for-you) in the stack guide.
+- **What it is:** Neon provides serverless Postgres with branching, autoscaling, and `pgvector` for meaning search. Each branch is a full Postgres database that can be created on demand.
+- **Why an MCP server uses it:** The bootcamp's running example (Stockroom) moves from a notes KV store to a sales-data server that needs relational design (1NF to 3NF), complex queries, and per-company isolation. Neon gives a production-grade database without managing servers.
+- **What it solves:** Data persistence beyond KV size limits, SQL queries (joins, aggregations, transactions), and row-level security so one company's data is never visible to another. It also enables Hyperdrive for Workers-to-Postgres connectivity.
+- **Alternatives:** PlanetScale, Supabase, Turso, or a self-hosted Postgres. Neon was chosen because it integrates natively with Cloudflare Workers, supports branching per step, and has `pgvector` built-in from step 8.
+- **In the Agent Factory Stack:** Neon is the business database from step 5 onward, with Hyperdrive and row-level security from steps 6 and 7. pgvector for semantic search starts at step 8.
 
 ## What you will learn
 
-- Connect through Cloudflare Hyperdrive, and explain why pooling matters for Workers
-- Use a separate Neon branch for development and production
-- Use two database roles: an owner role that runs migrations, and a connector role that can't change the schema and has no `BYPASSRLS`
-- Build list tools with filters and cursor pagination, and summary tools that fit the model's context
-- Build a write tool that validates input and runs in a transaction
-- Force row-level security on every business table, with `USING` (which rows a query may see) and `WITH CHECK` (which rows it may write), failing closed when no company is set
-- Set the company with `set_config('app.tenant_id', $1, true)` inside each tool call's transaction, from the token only (book lesson 19.9)
-- Close the gaps row-level security doesn't cover: the company in every key, identical "not found" errors, no `SECURITY DEFINER` functions, no view the connector reads unless it is `security_invoker`, no `TRUNCATE` right for either role, Hyperdrive query caching off, and no rows in logs (book lesson 19.10)
-- Prove it with a data matrix that tries every table from another company, plus planted bugs it must catch, and learn which bug only a check of the queries themselves can catch
+- How to create a Neon branch `step-05` from the previous step's main branch
+- How to write and apply SQL migrations for the business schema (tables carry `org_id` for multi-tenancy)
+- How to configure Hyperdrive (query caching off, one connection pooled across the Worker)
+- How to set a temporary `DATABASE_URL` secret that points to the Neon branch, then delete it once the server moves to Hyperdrive
+- How the tenant module (`src/tenant/tenant.ts`) sets `app.tenant_id` per request so row-level security works
+- How to migrate from D1-auth-only to a combined auth (D1) + business (Neon) data architecture
+- How to run `npm run typecheck` and `npm test` with the new dependencies and Neon config
 
 ## What you will build
 
-The step 5 sales server, production-ready: `list_orders` (filters and cursor pagination), `get_sales_summary` (totals by month, product or customer) and `create_order` (validated, transactional and scoped to the signed-in user), all running through Hyperdrive as a least-privilege role, with row-level security policies on every business table.
+- A Cloudflare Worker (`learn-mcp-step-05`) that serves `/mcp` with Better Auth protection
+- A D1 auth database (`learn-mcp-step-05-auth`) with Better Auth tables (users, sessions, organizations, members)
+- A Neon branch `step-05` with business tables that carry `org_id` and row-level security
+- Hyperdrive config in `wrangler.jsonc` (query_caching: false) connecting the Worker to the Neon branch
+- A tenant module that resolves `{ userId, orgId, role }` from the verified token and sets `app.tenant_id` on every Neon query
+- Updated `package.json` with `@neondatabase/serverless`, `kysely`, and `kysely-codegen` dependencies
+- Vitest tests that run against a fresh D1 database with auth migrations applied
 
 ## Key concepts
 
-- **Connection pooling**: Reusing a few database connections across many short-lived Worker requests.
-- **Branch per environment**: Development and production each get their own Neon branch, so experiments never touch real data.
-- **Least privilege**: The server's role can read and write business rows, but can't change the schema.
-- **Transactions**: A group of writes that all succeed or all fail.
-- **Row-level security**: Database policies that filter every query to the current company's rows, as a second guard behind your tool code.
-- **Forced RLS**: `FORCE ROW LEVEL SECURITY` makes the policies apply even to the table's owner, so no role you connect as can skip them by accident.
-- **`USING` and `WITH CHECK`**: `USING` hides other companies' rows from reads, updates and deletes; `WITH CHECK` refuses writing a row for another company.
-- **Failing closed**: `current_setting('app.tenant_id', true)` returns null when no company is set, so a query with no company sees no rows.
-- **Data matrix**: A test that acts as one company against every table and every route, and must find nothing of another company's.
-- **Context budgeting**: Return pages and summaries, not whole tables.
+- **Neon branch:** An isolated Postgres branch (`step-05`) created from the previous step's main. Each step has its own branch so later migrations never break an earlier step that is still being graded.
+- **Row-level security (RLS):** Forced on every business table via `USING (current_setting('app.tenant_id', true) = org_id)` and `WITH CHECK (current_setting('app.tenant_id', true) = org_id)`. The connector role does NOT have `BYPASSRLS`.
+- **Hyperdrive:** Cloudflare's bridge between Workers and Postgres. Query caching must be off (`query_caching: false`) because Neon's `app.current_setting` is per-transaction and would be cached incorrectly.
+- **Tenant module:** The **only** code that reads `org_id` and sets `app.tenant_id`. Tools never read a company ID from their input; they receive a `Tenant` object built by this module.
+- **Connector role:** A Neon role without `BYPASSRLS` that connects from the Worker. The tenant module sets `app.tenant_id` via `set_config(..., $1, true)` at the start of each transaction.
 
 ## Outline
 
-1. From "it works" to production data access
-2. Hyperdrive and pooled connections
-3. Branches per environment and a least-privilege role
-4. List tools with pagination
-5. Summary tools
-6. A transactional write tool
-7. Row-level security
-8. Testing in Claude and ChatGPT
+1. Copy step-04 code and rename the Worker/service to `learn-mcp-step-05`
+2. Update `compatibility_date` to `2026-12-15` in `wrangler.jsonc`
+3. Create fresh `.dev.vars` with a new `BETTER_AUTH_SECRET` (from `.dev.vars.example`)
+4. Update D1 database name in `wrangler.jsonc` from `learn-mcp-step-04-auth` to `learn-mcp-step-05-auth`
+5. Add KV namespace `learn-mcp-step-05-notes` placeholder (same KV binding, new namespace ID)
+6. Add Neon branch config: `branch_name: "step-05"`, `connection_string` (placeholder), `query_caching: false`
+7. Create Neon branch `step-05` from the previous step's main branch
+8. Apply SQL business migrations on Neon `step-05` (tables carry `org_id`, row-level security)
+9. Set temporary `DATABASE_URL` secret pointing to Neon `step-05`
+10. Update server code to use `kysely` (via `@neondatabase/serverless`) to query Neon instead of Workers KV
+11. Ensure every business query sets `app.tenant_id` per request through the tenant helper
+12. Verify `npm test` and `npm run typecheck` pass
+13. Deploy with `npm run deploy` and test the live `/mcp` endpoint
 
 ## Prerequisites
 
-- [Step 5](../step-05-relational-databases/)
-- The tools and accounts listed in the [main README](../README.md#prerequisites)
+- Completed **step-04-auth**: Better Auth + D1, with companies (tenants) and roles through the organization plugin
+- Git fork of `learn-mcp` with the step-04 code deployed and working
+- Cloudflare account with Workers capacity and a unique Worker subdomain (`learn-mcp-step-05`)
+- Neon account with the free tier (branches and Postgres)
+- `npx neon` CLI installed and authenticated (`neon auth`)
 
 ## Build it with Claude Code
 
-> 🧭 **Work with the [Panaversity AI Method](../docs/panaversity-ai-method.md).** Read Stockroom's ask and the submission checklist first, paste the prompts below as your brief, then improve, check and commit with the [end-of-step prompt](../docs/panaversity-ai-method.md#a-prompt-for-the-end-of-each-step).
-
-Every step is built with **Claude in a thread of your bootcamp's Claude project**, working on your local clone (see [How we work](../README.md#how-we-work-local-first-human-in-the-loop)). Follow the instructions in order and paste each prompt into the thread. Read what Claude proposes before you approve it, because understanding the code is the point. Claude never commits or pushes: you review the changes, then commit and push them in GitHub Desktop. The prompts use Anthropic's `build-mcp-server` and `build-mcp-app` skills (see [Built-in skills](../README.md#built-in-skills)).
-
-**1. Start a new thread for this step in your bootcamp's Claude project, then copy your step 5 code into `step-06-neon-production/`.**
-
-```text
-Copy my step-05 code into step-06-neon-production/ and set it up as a new step by following "Copying a step" in AGENTS.md, so it deploys as learn-mcp-step-06 with its own resources and my earlier steps keep working while they are graded. Before you create anything, list what you will copy, rename and create, and tell me anything I have to do by hand.
-```
-
-**2. Switch to plan mode and plan the production changes.**
-
-```text
-Read the Neon and Hyperdrive docs linked in this step. Plan how to make this server's data access production-ready: Hyperdrive in front of Neon, a Neon branch for development and one for production, a least-privilege database role for the server, paginated list tools, a transactional write tool and row-level security. Show me the plan before writing code.
-```
-
-**3. Add Hyperdrive, branches and a least-privilege role.**
-
-```text
-Use this step's step-06 Neon branch as its production branch, create a dev branch from it, and create a role for the server that can read and write the business tables but not change the schema. Create that role in a SQL migration with NOBYPASSRLS, not in the Neon console: a role made in the console or API joins neon_superuser and gets BYPASSRLS, which skips every policy. Add a test that reads rolbypassrls for the role and fails if it is true. Set up Hyperdrive in front of the production branch, bind it in the wrangler config, and keep using the dev branch locally. Explain what pooling changes. Use two roles: the owner role runs migrations, and the connector role the Worker uses can read and write business rows but can't change the schema and has no BYPASSRLS. Turn Hyperdrive's query caching off for this database, and explain why a cache that doesn't see the company setting could hand one company another's rows (book lesson 19.9).
-```
-
-**4. Build the list and summary tools.**
-
-```text
-Add list_orders, with filters (date range, customer, product) and cursor pagination, and get_sales_summary, with totals by month, product or customer. Reuse the queries behind answer_business_question where they fit. Keep responses small enough for the model's context.
-```
-
-**5. Build a write tool.**
-
-```text
-Add create_order with strict validation. Insert the order and its order_items in one transaction, copying the current product price into unit_price as designed in step 5. Set the right tool annotations, and return a clear, recoverable error when validation fails.
-```
-
-**6. Add row-level security.**
-
-```text
-Add row-level security to every business table, as book lessons 19.8 and 19.9 teach: ENABLE and FORCE row level security, and a policy for all roles (not only the connector role) with USING (org_id = current_setting('app.tenant_id', true)) and the same WITH CHECK, so a query with no company set sees nothing. Because FORCE applies the policies to the table's owner too, a policy only for the connector role would leave the owner's seed and migration scripts seeing nothing, so make those scripts set the company the same way. Add one forTenant(ctx, fn) helper that opens a transaction, calls set_config('app.tenant_id', $1, true) with the company from the verified token as a parameter, runs the tool's queries and commits, and make every tool use it. Then close the gaps from lesson 19.10: make every "not found" identical whether the row is missing or belongs to another company, make sure the connector role can't reach a SECURITY DEFINER function, a view that isn't security_invoker or a materialized view, and that neither role may TRUNCATE a table (row-level security doesn't apply to TRUNCATE), and keep rows out of logs and errors. Finally add a data matrix test (lesson 19.12) that acts as one company against every table and tool, and plant two bugs that the matrix must catch before you remove them: a policy whose WITH CHECK is true (a policy with no WITH CHECK at all wouldn't leak, because PostgreSQL then checks new rows with USING), and a query outside forTenant. Then plant a third, a tool query with no org_id in its WHERE clause, and show that the matrix can't catch it, because row-level security still hides the other company's rows. Add a check of the queries themselves that does catch it (for example a test that runs each tool's queries as a role that bypasses row-level security on a test database, or a search that fails when a business query has no org_id filter), and explain in NOTES.md which check catches which bug.
-```
-
-**7. Deploy and test.**
-
-```text
-Run the migrations against the production branch, deploy, and give me prompts to try in Claude and ChatGPT that page through orders, ask for summaries and create an order. Show me how to confirm the requests went through Hyperdrive.
-```
+1. Start a new thread in your bootcamp Claude project and add the local `step-05-relational-databases` folder
+2. Run `npm install` to install all dependencies (including `@neondatabase/serverless`, `kysely`, `kysely-codegen`)
+3. Run `npm run typecheck` to confirm TypeScript passes with the new imports and the `alias: {"zod/v4": "zod"}` workaround
+4. Run `npm test` to confirm all 11 test files and 81 tests pass in the Workers runtime
+5. Create the Neon branch: `npx neon branch create step-05 main` (from the step-04 main branch)
+6. Apply the business SQL migrations on the new `step-05` branch (tables with `org_id` and RLS)
+7. Set the `DATABASE_URL` secret: `wrangler secret put DATABASE_URL` with the Postgres connection string from Neon
+8. Update `src/index.ts` to create a `NeonDatabase` connection using `@neondatabase/serverless` and `kysely`
+9. Update `src/tenant/tenant.ts` to set `app.tenant_id` via `set_config` on every Neon query
+10. Run `npm run dev` locally and verify the `/mcp` endpoint works with a Bearer token
+11. Run `npm deploy` to publish `learn-mcp-step-05` beside the earlier live steps
+12. Test cross-tenant isolation: sign in as different companies and verify data separation
 
 ## Testing targets
 
-- claude.ai and Claude Desktop (primary)
-- ChatGPT (custom MCP server)
-- Locally, `npm run dev` reaches the database through the Hyperdrive binding's [local connection string](https://developers.cloudflare.com/hyperdrive/configuration/local-development/), which must include the password. Keep it in a git-ignored file or environment variable, never in the wrangler config
-
-## Practice questions
-
-> 📝 **Practice in the CCDV-F 1.1 style.** Ten scenario questions, written like the exam's: each has four options and one right answer. Answer them on your own, without AI and without your code open, in about two minutes each. Write your answers on one line in this step's `NOTES.md` (for example `Practice: 1 B, 2 D, 3 A, …`) before you open the answers, then mark them. They were written for this bootcamp, so they are not the exam's own questions, and they aren't graded: they add nothing to this step's submission checklist. If you miss one, read the book section its answer names. [Step 22](../step-22-know-the-exam/) brings your scores together by exam domain.
-
-**1.** A Worker opens a new direct connection to Postgres on every request. Under load, the database refuses new connections. What change fits a Worker? *Choose one.*
-
-- **A.** Keep one connection in a module-level variable and reuse it for every request in every isolate
-- **B.** Connect through Hyperdrive, which pools connections to the database for many short requests
-- **C.** Raise the database's connection limit until the errors stop, then monitor it each week
-- **D.** Retry each failed connection five times with no delay, so the request eventually gets through
-
-**2.** Row-level security is enabled on `orders`, but the migration role that owns the table still sees every company's rows in a test. What is missing? *Choose one.*
-
-- **A.** A `WITH CHECK` clause, which makes the policy apply to reads as well as writes
-- **B.** An index on `org_id`, which the policy needs before it can filter any rows
-- **C.** `FORCE ROW LEVEL SECURITY`, so the policies apply even to the table's owner
-- **D.** A second policy for the owner role that repeats the first one word for word
-
-**3.** A server sets the company with `SET app.tenant_id = '…'` on a pooled connection at the start of each request. Occasionally, a request sees another company's rows. Why, and what is the fix? *Choose one.*
-
-- **A.** It lasts for the session, so the next request on that connection inherits it; set it per transaction
-- **B.** Postgres caches the setting per user, so each company must connect with its own database user
-- **C.** The setting is read before the query runs, so the query must also filter on `org_id` by hand
-- **D.** Hyperdrive runs requests in parallel on a single connection, so the setting must be locked first
-
-**4.** A `list_orders` tool returns up to 5,000 rows at once. Claude truncates its answers and loses track of the user's question. Which change fits the model best? *Choose one.*
-
-- **A.** Return all rows, but as CSV text instead of JSON, so the same data takes fewer characters
-- **B.** Return the first 5,000 rows only when the user explicitly asks for everything in their message
-- **C.** Remove the tool and let users export orders from a separate web page instead of the chat
-- **D.** Return a page of rows with a cursor and a short summary, with filters to narrow the request
-
-**5.** A `create_order` tool inserts an order and then its order lines. If a line fails, the order header stays in the database with no lines. What should the tool do? *Choose one.*
-
-- **A.** Insert the lines first and the header last, so that a failure leaves no header behind
-- **B.** Run the header and lines in one transaction, so they all succeed or none are saved
-- **C.** Delete orphaned headers with a nightly job that finds orders with no lines
-- **D.** Return a success message and log the failure, so the user can add the lines later
-
-**6.** The bootcamp has learners work on their local clone, where `wrangler`, the `.dev.vars` file and their Cloudflare login live. In a Claude project, how does a thread work on that folder? *Choose one.*
-
-- **A.** It runs as a Claude Code session on the learner's computer, through Remote Control
-- **B.** It clones the folder into a cloud container, then copies the edits back at the end
-- **C.** It reads the folder through the project's Context tab, which keeps it up to date
-- **D.** It runs in the cloud and asks the learner to paste each command's output into it
-
-**7.** A developer connects a Neon MCP server to Claude Code at user scope, with the project owner's connection string, so it works in every repository. What is the better setup for this bootcamp? *Choose one.*
-
-- **A.** User scope is right, because one server for every repository is simplest to keep up
-- **B.** Keep user scope, but tell the agent in each prompt which branch it is allowed to touch
-- **C.** Remove the server, and paste query results into the chat by hand whenever needed
-- **D.** Project scope, with a credential for this step's branch only, asking before writes
-
-**8.** Hyperdrive's query caching is on. Company A and company B run the identical query text, `SELECT * FROM orders LIMIT 20`, and B sometimes sees A's orders. What is the cause and fix? *Choose one.*
-
-- **A.** Row-level security is skipped for cached queries; add `WHERE org_id` to every query instead
-- **B.** Hyperdrive caches connections per company; give each company its own connection string
-- **C.** The cache keys on the query text, not the company in the transaction; turn caching off
-- **D.** The query has no `ORDER BY`, so rows come back in a random order each time; add one to fix it
-
-**9.** A team wants evidence that row-level security protects every table, including ones added later. Which test design gives it? *Choose one.*
-
-- **A.** A test that reads one order as its own company and checks the row comes back correctly
-- **B.** A code review checklist item asking reviewers to look for `org_id` in every new query
-- **C.** A data matrix that tries every table and route as another company, with planted bugs
-- **D.** A log check that searches production logs each week for any row with two companies
-
-**10.** A `get_order` tool returns "Order not found" for a missing order and "You don't have access" for another company's order. Why is this a leak, and what is the fix? *Choose one.*
-
-- **A.** It isn't a leak, because the user still can't read the order's contents in either case
-- **B.** It reveals that another company's order exists; return the same "not found" for both
-- **C.** Both messages are too short; add the order's company name so the user knows whom to ask
-- **D.** The tool should throw an exception for both cases, so the client shows a generic error
-
-### Answers
-
-<details>
-<summary>Open the answers only after you have answered all ten</summary>
-
-**1. B.** Short-lived Workers need pooling, which Hyperdrive provides. (A) keeps state in memory and shares it unsafely, (C) moves the limit without fixing the pattern, and (D) adds load at the worst moment. *Domain 2, Applications and Integration (2.4 Integration Resilience). Read:* [19.17 What if the database is slow or asleep?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/a-database-behind-a-stateless-server/)
-
-**2. C.** Table owners skip row-level security unless it is forced. (A) governs writes, not reads, (B) affects speed, not visibility, and (D) doesn't change the owner's bypass. *Domain 7, Security and Safety (7.2 Deterministic Guardrails and Least Privilege). Read:* [19.8 What if a query forgets its company filter?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/row-level-security/)
-
-**3. A.** `set_config(..., true)` inside the tool call's transaction ends with the transaction, so a pooled connection never carries a company over. (B) and (D) misdescribe pooling, and (C) is a second guard, not the fix. *Domain 7, Security and Safety (7.2 Deterministic Guardrails and Least Privilege). Read:* [19.9 What if the last call's company is still set?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/one-company-per-transaction/)
-
-**4. D.** Pages and summaries keep results inside the model's context. (A) shrinks little and stays huge, (B) still floods the context, and (C) drops the feature. *Domain 6, Prompt and Context Engineering (6.1 Context Management for Long-Running Sessions). Read:* [19.17 What if the database is slow or asleep?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/a-database-behind-a-stateless-server/)
-
-**5. B.** A transaction makes the writes atomic. (A) just moves the orphan, (C) leaves bad data visible until it runs, and (D) reports success for a failed write. *Domain 2, Applications and Integration (2.4 Integration Resilience). Read:* [19.17 What if the database is slow or asleep?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/a-database-behind-a-stateless-server/)
-
-**6. A.** A local thread runs on the learner's machine through Remote Control, with that machine's files, tools and settings. (B) and (D) describe cloud work that can't reach the local login, and (C) is wrong because files added to Context are copies, not a live folder. *These app details were checked against Anthropic's docs in December 2026, and the app's names may change.* *Domain 3, Claude Code (3.1 Claude Code Operation). Read:* [12.6 Many sessions at once: a coordinator, threads and side chats](https://agentfactory.panaversity.org/building-ai-workers/agentic-coding/many-sessions/)
-
-**7. D.** Scope tools to the project and the least access the work needs. (A) hands owner rights to every repository, (B) is a prompt, not a limit, and (C) gives up the tool instead of limiting it. *Domain 3, Claude Code (3.2 Claude Code Customization and Extension). Read:* [16.9 Installing is a trust decision](https://agentfactory.panaversity.org/building-ai-workers/skills-and-plugins/installing-is-a-trust-decision/)
-
-**8. C.** A cache that doesn't know the company can hand one company's result to another, so the bootcamp turns query caching off. (B), (A) and (D) misdiagnose. *Domain 7, Security and Safety (7.2 Deterministic Guardrails and Least Privilege). Read:* [19.10 What can still leak when the rows are safe?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/where-the-guarantee-stops/)
-
-**9. C.** A matrix tries the forbidden path everywhere, and planted bugs prove the test can fail. (A) tests the allowed path, (B) relies on people, and (D) finds leaks after they happen. *Domain 4, Eval, Testing, and Debugging (4.1 Evaluation Design). Read:* [19.12 How do you prove the data stays apart?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/proving-the-data-stays-apart/)
-
-**10. B.** Different answers tell an attacker which IDs belong to others. (A) ignores that existence is information, (C) leaks more, and (D) loses a recoverable error for the honest case. *Domain 7, Security and Safety (7.1 Prompt Injection and Jailbreak Defense). Read:* [19.10 What can still leak when the rows are safe?](https://agentfactory.panaversity.org/building-ai-workers/business-data-and-retrieval/where-the-guarantee-stops/)
-
-</details>
+- `npm test` passes: 11 test files, 81 tests, all in the Workers runtime
+- `npm run typecheck` passes: `wrangler types && tsc` with no errors
+- Live `/mcp` URL deployed and accessible: `https://learn-mcp-step-05.noorulhuda682.workers.dev/mcp`
+- Better Auth sign-in works (OAuth discovery, CIMD, or email/password)
+- Tenant resolution: a verified token carries `orgId` and `sub`, and `resolveTenant()` returns `{ userId, orgId, role }`
+- Neon queries return data filtered by `org_id`; cross-company queries return empty/404
 
 ## Submission checklist
 
-Submit through your **fork**, following [SUBMITTING.md](../SUBMITTING.md). ⛔ Do not open a pull request to the bootcamp repo.
-
-- [ ] Your fork is synced with the bootcamp repo
-- [ ] All code for this step is in `step-06-neon-production/` and pushed to your fork
-- [ ] No secrets are committed (`.dev.vars.example` only)
-- [ ] The server is deployed to your own Cloudflare account and the `/mcp` URL works
-- [ ] Row-level security is forced on every business table, the connector role has no BYPASSRLS, and the data matrix and the query check pass and caught each planted bug
-- [ ] It works in claude.ai or Claude Desktop
-- [ ] It works in ChatGPT (custom MCP server)
-- [ ] Screenshots are committed in this step's folder as `claude.png` and `chatgpt.png` (add more files if you need them, and crop out anything private), showing paging through orders and creating an order in **Claude** and **ChatGPT**
-- [ ] NOTES.md starts with this step's live `/mcp` URL
-- [ ] **[Reflection](../docs/take-charge-of-your-own-learning.md#after-each-step-reflect):** `NOTES.md` ends with three lines in your own words: what you learned, what was hard and how you got past it, and what you will learn next on your own
-- [ ] Tagged `step-06-done` and pushed (in GitHub Desktop: **History**, right-click the commit, **Create Tag…**, then **Push origin**)
-- [ ] Submitted once through the [form](https://forms.gle/u1m8F7UjDJxk3J9M6), or your response there updated: fork URL, the last step you completed and its live server URL (see [SUBMITTING.md](../SUBMITTING.md#8-submit-your-work))
+- [ ] Code copied and step numbers updated (Worker `learn-mcp-step-05`, D1 `learn-mcp-step-05-auth`, KV `learn-mcp-step-05-notes`)
+- [ ] `compatibility_date` set to `2026-12-15` in `wrangler.jsonc`
+- [ ] Fresh `.dev.vars` generated with new `BETTER_AUTH_SECRET` (from `.dev.vars.example`)
+- [ ] D1 auth database name updated in `wrangler.jsonc`
+- [ ] KV namespace updated (same binding `NOTES`, new namespace ID for step 05)
+- [ ] Neon branch `step-05` created from previous step's main branch
+- [ ] Business SQL migrations applied on Neon `step-05` (tables carry `org_id`, RLS enabled)
+- [ ] Hyperdrive config added: `query_caching: false` and temporary `DATABASE_URL` secret
+- [ ] Server code migrated to use `kysely` + `@neondatabase/serverless` for Neon queries
+- [ ] Tenant module re-checked on every request (`resolveTenant` reads fresh role from D1)
+- [ ] `npm test` passes: 11 files, 81 tests in the Workers runtime
+- [ ] `npm run typecheck` passes: `wrangler types && tsc` clean
+- [ ] Live `/mcp` URL deployed and working: `https://learn-mcp-step-05.noorulhuda682.workers.dev/mcp`
+- [ ] Cross-tenant isolation verified: tools never leak data between companies
+- [ ] `NOTES.md` written with live `/mcp` URL and tracking block for micro-steps, Neon branches, and independent verification checks
+- [ ] Screenshots saved as `claude.png` and `chatgpt.png` (sign-in and tool use)
+- [ ] Reflection written in `NOTES.md`: three lines (what I learned, what was hard, what I will learn next)
 
 ## References
 
-- [Neon documentation](https://neon.com/docs)
+- <https://neon.tech/docs/branching/> – Create and manage Neon branches
+- <https://neon.tech/docs/hyperdrive/> – Hyperdrive config for Workers + Postgres
+- <://better-auth.com/docs/> – Better Auth organization plugin, D1, OAuth
+- <://github.com/modelcontextprotocol/server> – MCP SDK v2, `createMcpHandler`, `McpServer`
+- <://kysely.dev/> – Type-safe SQL query builder for Neon + D1
+- <://modelcontextprotocol.io/specification/2026-07-28/> – 2026-07-28 spec (step uses Streamable HTTP at `/mcp`)
+- <://agents.mcp.server> – Cloudflare's `createMcpHandler` and stateless server
+- <://better-auth.com/docs/organizations/> – Organization plugin for companies (tenants) and roles
 
----
+## Previous step · Roadmap · next step
 
-← [Step 05: Relational Databases and Normal Forms with Neon](../step-05-relational-databases/) · [Roadmap](../README.md#roadmap) · [Step 07: Multi-Tenant MCP Servers and Databases](../step-07-multi-tenancy/) →
+- [step-04-auth](https://github.com/panaversity/learn-mcp/tree/step-04-auth) · [step-06-neon-production](https://github.com/panaversity/learn-mcp/tree/step-06-neon-production) · [step-03-resources-and-prompts](https://github.com/panaversity/learn-mcp/tree/step-03-resources-and-prompts)
