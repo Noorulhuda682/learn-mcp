@@ -44,7 +44,8 @@ export async function resolveTenant(
 // Opens a database transaction, sets the company ID per-transaction via
 // set_config('app.tenant_id', $1, true), runs the provided async function,
 // and commits. This ensures the company setting does not leak across requests
-// on pooled Hyperdrive connections.
+// on pooled Hyperdrive connections. Uses explicit BEGIN/COMMIT/ROLLBACK so
+// the transaction is properly scoped and does not persist on the pooled connection.
 export async function forTenant(
   pool: Pool,
   tenant: Tenant,
@@ -52,9 +53,28 @@ export async function forTenant(
 ): Promise<unknown> {
   const client = await pool.connect();
   try {
-    await client.query("SET LOCAL app.tenant_id = $1, true", [tenant.orgId]);
-    return await fn(client);
+    // Begin an explicit transaction so the set_config is scoped to it
+    await client.query("BEGIN");
+    // Set the company ID per-transaction using set_config().
+    // SELECT set_config() is the proper way to set a session variable with
+    // parameter substitution under Hyperdrive pooled connections, rather
+    // than SET LOCAL which does not support $1 parameter placeholders.
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenant.orgId]);
+    // Run the tool's queries within this transaction
+    const result = await fn(client);
+    // Commit the transaction, which also ends the set_config effect
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    // Rollback on error so the transaction never commits partial changes
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      // ignore rollback errors
+    }
+    throw err;
   } finally {
+    // Release the client back to the pool regardless
     client.release();
   }
 }

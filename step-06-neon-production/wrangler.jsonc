@@ -12,14 +12,14 @@
   },
   // Pins the runtime behaviour to this date (UTC). Node.js compatibility
   // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
-  "compatibility_date": "2026-12-17",
+  "compatibility_date": "2026-12-15",
   // The notes namespace. Created for this step with:
   //   npx wrangler kv namespace create learn-mcp-step-06-notes
   // Each step has its own namespace so no step shares notes with another.
   "kv_namespaces": [
     {
       "binding": "learn_mcp_step_06_notes",
-      "id": ""
+      "id": "405530beeba2463e8b901edceb174efc"
     }
   ],
   // The auth database (Better Auth users, sessions, clients and organizations).
@@ -30,21 +30,21 @@
     {
       "binding": "AUTH_DB",
       "database_name": "learn-mcp-step-06-auth",
-      "database_id": ""
+      "database_id": "6a068789-73e9-4fd2-859c-0c1e5e6d5957"
     }
   ],
   // Hyperdrive config. The Worker reaches Neon only through Hyperdrive
   // and holds no direct connection string. query_caching is off to prevent
   // cached queries (which don't see the app.tenant_id setting) from leaking
   // one company's rows to another (book lesson 19.10).
-  // Created with: npx wrangler hyperdrive create learn-mcp-step-06
+  // Created with: npx wrangler hyperdrive create learn-mcp-step-06 --caching-disabled
   //   then: npx wrangler hyperdrive bind learn-mcp-step-06 <neon-branch-url>
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      "id": "",
+      "id": "1ac4d5e7fb4549e6a1f00ce41e160131",
       "localConnectionString": "",
-      "remote": false
+      "remote": true
     }
   ],
   // Development environment configuration.
@@ -55,7 +55,7 @@
       "kv_namespaces": [
         {
           "binding": "learn_mcp_step_06_notes",
-          "id": ""
+          "id": "405530beeba2463e8b901edceb174efc"
         }
       ]
     }

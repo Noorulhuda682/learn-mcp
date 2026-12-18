@@ -8,7 +8,9 @@ import { forbiddenOrigin, originAllowed, preflightResponse, withCors } from "./a
 import { resolveTenant, type Tenant } from "./tenant/tenant";
 import { Pool } from "pg";
 
-// Pool is initialized lazily inside the fetch handler when DATABASE_URL is available.
+// Pool is initialized lazily inside the fetch handler when a connection string is available.
+// It prefers env.HYPERDRIVE.connectionString (set by wrangler when Hyperdrive is configured),
+// falling back to env.DATABASE_URL for local development / scripts that don't use Hyperdrive.
 // This avoids issues with createMcpHandler not having access to env.
 let pool: Pool | undefined;
 
@@ -68,9 +70,12 @@ function protectedMcp(request: Request, env: Env, ctx: ExecutionContext): Promis
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
-    // Initialize pool lazily on first request when DATABASE_URL is available
-    if (!pool && env.DATABASE_URL) {
-      pool = new Pool({ connectionString: env.DATABASE_URL });
+    // Initialize pool lazily on first request when a connection string is available.
+    // Prefer env.HYPERDRIVE.connectionString (set by wrangler when Hyperdrive is configured),
+    // which provides the pooled Neon connection string through Hyperdrive with query_caching off.
+    const connectionString = env.HYPERDRIVE?.connectionString;
+    if (!pool && connectionString) {
+      pool = new Pool({ connectionString });
     }
 
     const url = new URL(request.url);

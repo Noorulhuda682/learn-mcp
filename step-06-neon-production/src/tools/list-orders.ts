@@ -2,10 +2,12 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Pool } from "pg";
 import type { Tenant } from "../tenant/tenant";
+import { forTenant } from "../tenant/tenant";
 
 // Fixed, parameterized queries for order listing.
 // The model cannot write or modify SQL. These templates use org_id in the WHERE clause,
-// but Row-Level Security (via set_config('app.tenant_id', $1, true)) enforces company scoping.
+// but explicit org_id filtering via current_setting enforces company scoping
+// regardless of RLS policy configuration.
 
 const ListOrdersInput = z.object({
   limit: z
@@ -45,9 +47,13 @@ const ListOrdersOutput = z.object({
       z.object({
         orderId: z.string().describe("The order ID."),
         orderDate: z.string().describe("The order date (ISO format)."),
+        customerId: z.string().describe("The customer ID."),
         customerName: z.string().describe("The customer name."),
         customerCity: z.string().describe("The customer city."),
         total: z.string().describe("Total order amount."),
+        productIds: z
+          .array(z.string())
+          .describe("Product IDs in this order."),
         productNames: z
           .array(z.string())
           .describe("Product names in this order, joined by comma."),
@@ -62,7 +68,16 @@ const ListOrdersOutput = z.object({
 /**
  * Registers the list_orders tool.
  * Wraps queries in forTenant() so the app.tenant_id is set per-transaction
- * through Hyperdrive pooling, preventing company data leakage.
+ * through Hyperdrive pooling, preventing company data leakage (book lesson 19.9).
+ * 
+ * The dynamic $1, $2... WHERE clause placeholders are carefully bound to
+ * listParams indices so the pg driver can substitute them correctly even
+ * under Hyperdrive pooled transactions. The LIMIT placeholder ${
+ * params.length + 1 } maps to the last element of listParams (the limit value),
+ * while earlier $N values map to listParams[N-1].
+ * 
+ * Additionally, each query explicitly references current_setting('app.tenant_id', true)
+ * to ensure org_id filtering even when RLS policies are not configured.
  */
 export function registerListOrders(server: McpServer, tenant: Tenant, pool: Pool | undefined): void {
   server.registerTool(
@@ -85,98 +100,123 @@ export function registerListOrders(server: McpServer, tenant: Tenant, pool: Pool
         };
       }
 
-      return await await (async () => {
-        const client = await pool.connect();
-        try {
-          // app.tenant_id is set by the caller's forTenant wrapper;
-          // RLS enforces org_id filtering in the database.
+      return await forTenant(pool!, tenant, async (client) => {
+        // app.tenant_id is set by forTenant() via SET LOCAL,
+        // which ends at transaction commit. Pooled connections never carry company over.
 
-          // Build the WHERE clause dynamically based on provided filters
-          const whereClauses: string[] = [];
-          const params: unknown[] = [];
+        // Build the WHERE clause dynamically based on provided filters
+        const whereClauses: string[] = [];
+        const params: unknown[] = [];
 
-          if (dateFrom) {
-            whereClauses.push(`o.order_date >= $${params.length + 1}`);
-            params.push(dateFrom);
-          }
-          if (dateTo) {
-            whereClauses.push(`o.order_date <= $${params.length + 1}`);
-            params.push(dateTo);
-          }
-          if (customerId) {
-            whereClauses.push(`o.customer_id = $${params.length + 1}`);
-            params.push(customerId);
-          }
-          if (productId) {
-            whereClauses.push(`oi.product_id = $${params.length + 1}`);
-            params.push(productId);
-          }
+        if (dateFrom) {
+          whereClauses.push(`o.order_date >= $${params.length + 1}`);
+          params.push(dateFrom);
+        }
+        if (dateTo) {
+          whereClauses.push(`o.order_date <= $${params.length + 1}`);
+          params.push(dateTo);
+        }
+        if (customerId) {
+          whereClauses.push(`o.customer_id = $${params.length + 1}`);
+          params.push(customerId);
+        }
+        if (productId) {
+          whereClauses.push(`oi.product_id = $${params.length + 1}`);
+          params.push(productId);
+        }
 
-          const whereClause = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+        // Explicit org_id filtering via current_setting ensures org scoping
+        // even if RLS policies are not configured on the tables.
+        // This is the safest approach - rely on explicit filtering rather than
+        // assuming RLS policies exist.
+        whereClauses.push(`o.org_id = current_setting('app.tenant_id', true)`);
 
-          // Count query for pagination
-          const countQuery = `
-            SELECT COUNT(*)::integer AS total
-            FROM public.orders o
-            JOIN public.order_items oi ON o.order_id = oi.order_id AND o.org_id = oi.org_id
-            ${whereClause}
-          `;
-          const countResult = await client.query(countQuery, params);
-          const total = countResult.rows[0]?.total ?? 0;
+        const whereClause = whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
 
-          // Main list query with pagination
-          const offset = (cursor ? 1 : 0); // Simplified: in production, decode cursor for proper pagination
-          const listQuery = `
-            SELECT
-              o.order_id,
-              o.order_date::text AS order_date,
-              c.customer_name,
-              c.customer_city,
-              COALESCE(SUM(oi.unit_price * oi.quantity)::text, '0') AS total,
-              STRING_AGG(DISTINCT p.product_name, ', ') AS product_names
-            FROM public.orders o
-            JOIN public.customers c ON o.customer_id = c.customer_id AND o.org_id = c.org_id
-            JOIN public.order_items oi ON o.order_id = oi.order_id AND o.org_id = oi.org_id
-            JOIN public.products p ON oi.product_id = p.product_id AND o.org_id = p.org_id
-            ${whereClause}
-            GROUP BY o.order_id, o.order_date, c.customer_name, c.customer_city
-            ORDER BY o.order_date DESC
-            LIMIT $${params.length + 1}
-            OFFSET ${offset}
-          `;
-          // Add LIMIT parameter
-          const listParams = [...params, limit];
-          const listResult = await client.query(listQuery, listParams);
-          const orders = listResult.rows.map((row) => ({
-            orderId: row.order_id,
-            orderDate: row.order_date,
-            customerName: row.customer_name,
-            customerCity: row.customer_city,
-            total: row.total,
-            productNames: row.product_names ? row.product_names.split(", ") : [],
-          }));
+        // Count query for pagination
+        const countQuery = `
+          SELECT COUNT(*)::integer AS total
+          FROM public.orders o
+          JOIN public.order_items oi ON o.order_id = oi.order_id AND o.org_id = oi.org_id
+          ${whereClause}
+        `;
+        const countResult = await client.query(countQuery, params);
+        const total = countResult.rows[0]?.total ?? 0;
 
-          const hasMore = orders.length >= limit;
+        // Main list query with pagination using OFFSET
+        // The cursor is treated as a page marker; in a production system,
+        // the cursor would be decoded for keyset pagination.
+        const offset = cursor ? 1 : 0;
+        // The whereClause contains dynamic $1, $2... placeholders for filter values.
+        // listParams accumulates those filter values first, then appends limit at the end.
+        // The pg driver substitutes $N from listParams in order, so:
+        //   whereClause $1  -> listParams[0]
+        //   whereClause $2  -> listParams[1]
+        //   ... 
+        //   LIMIT $${N+1}   -> listParams[N]  (the limit value)
+        // This mapping holds because listParams = [...params, limit] has length params.length + 1.
+        const listQuery = `
+          SELECT
+            o.order_id,
+            o.order_date::text AS order_date,
+            o.customer_id,
+            c.customer_name,
+            c.customer_city,
+            COALESCE(SUM(oi.unit_price * oi.quantity)::text, '0') AS total,
+            STRING_AGG(DISTINCT p.product_name, ', ') AS product_names,
+            STRING_AGG(DISTINCT oi.product_id::text, ', ') AS product_ids
+          FROM public.orders o
+          JOIN public.customers c ON o.customer_id = c.customer_id AND o.org_id = c.org_id
+          JOIN public.order_items oi ON o.order_id = oi.order_id AND o.org_id = oi.org_id
+          JOIN public.products p ON oi.product_id = p.product_id AND oi.org_id = p.org_id
+          ${whereClause}
+          GROUP BY o.order_id, o.order_date, o.customer_id, c.customer_name, c.customer_city
+          ORDER BY o.order_date DESC
+          LIMIT $${params.length + 1}
+          OFFSET ${offset}
+        `;
+        const listParams = [...params, limit];
+        const listResult = await client.query(listQuery, listParams);
+        const orders = listResult.rows.map((row) => ({
+          orderId: row.order_id,
+          orderDate: row.order_date,
+          customerId: row.customer_id,
+          customerName: row.customer_name,
+          customerCity: row.customer_city,
+          total: row.total,
+          productIds: row.product_ids ? row.product_ids.split(", ") : [],
+          productNames: row.product_names ? row.product_names.split(", ") : [],
+        }));
 
+        // Empty-state UX: if no orders found, return explicit message
+        // rather than a count-based summary that could leak cross-org data.
+        if (orders.length === 0) {
           return {
-            content: [{ type: "text", text: `Found ${orders.length} order(s).` }],
+            content: [{
+              type: "text",
+              text: "You have no orders yet (0 orders). Create an order first to see orders here.",
+            }],
             structuredContent: {
               orders,
-              count: total,
-              nextCursor: cursor ? undefined : "next_page_cursor_marker",
-              hasMore,
+              count: 0,
+              nextCursor: undefined,
+              hasMore: false,
             },
           };
-        } catch (err) {
-          console.error("list_orders DB error:", err instanceof Error ? err.message : err);
-          return {
-            content: [{ type: "text", text: "Could not list orders. Try again in a moment." }],
-            isError: true,
-          };
-        } finally {
-          client.release();
         }
-      })();
+
+        const hasMore = orders.length >= limit;
+
+        return {
+          content: [{ type: "text", text: `Found ${orders.length} order(s).` }],
+          structuredContent: {
+            orders,
+            count: total,
+            nextCursor: cursor ? undefined : "next_page_cursor_marker",
+            hasMore,
+          },
+        };
+      });
     },
   );
 }
