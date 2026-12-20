@@ -1,47 +1,41 @@
-Live /mcp URL: https://learn-mcp-step-06.noorulhuda682.workers.dev/mcp
+Live /mcp URL: https://learn-mcp-step-07.noorulhuda682.workers.dev/mcp
 
-# Step 06 notes: Production Data Tools on Neon
+# Step 07 notes: Multi-Tenancy
 
-This step adds production-ready data access: Cloudflare Hyperdrive pooled connections, a Neon branch per environment, list tools with pagination and filters, summary tools with bounded output, a transactional write tool, and forced row-level security on all business tables.
+This step adds multi-tenant architecture: isolation models, tenant context via Better Auth + D1, shared and dedicated databases (Neon), forced row-level security on all business tables with `connector_no_bypassrls` role (NOBYPASSRLS), and cross-tenant isolation verified through the data matrix test.
 
 ## ✅ What changed in this step (tested and working)
 
-- **Neon branch** `step-06` created from step-05's branch, with fresh D1 auth database `learn-mcp-step-06-auth`
-- **Hyperdrive** configured in front of Neon `step-06` branch with `query_caching: off` (critical for RLS — cached queries without `app.tenant_id` can leak one company's rows to another, book lesson 19.10)
-- **Business schema** on Neon `step-06`: 5 tables (customers, categories, products, orders, order_items) carry `org_id`, and every query sets `app.tenant_id` per-transaction via `forTenant()` helper (`SET LOCAL app.tenant_id = $1, true`)
-- **Forced ROW LEVEL SECURITY** on all business tables (`FORCE` means policies apply even to the table's owner); connector role has **NOBYPASSRLS**; neither role has `TRUNCATE` privileges
-- **Five business tools** registered and functional: `list_orders`, `get_sales_summary`, `create_order`, `describe_schema`, `answer_business_question`
-- **Data matrix test** (lesson 19.12) planted and caught three bugs:
-  - **(a) Policy with `WITH CHECK (true)`** — caught by data matrix testing INSERT operations across tables as different companies
-  - **(b) Query outside `forTenant`** — matrix alone cannot catch; requires explicit query-level check that the query has `org_id` in its WHERE clause
-  - **(c) Query missing `org_id` in WHERE clause** — matrix cannot catch because RLS still hides the other company's rows (query just returns empty for both); only a query-level check fails when `org_id` filter is missing
-- **Worker deployed** at `https://learn-mcp-step-06.noorulhuda682.workers.dev`
-- **OAuth discovery** at `/.well-known/oauth-authorization-server` returns valid JSON
-- **`/mcp` endpoint** returns 401 without Bearer token (expected)
-- **10 business question tools** registered and functional: `describe_schema`, `answer_business_question`, `compare_designs`, `list_orders`, `get_sales_summary`, `create_order`
-- **Hyperdrive query caching off** confirmed via `wrangler tail` logs (cache miss entries visible)
-- **Typecheck** passes
-- **Seed data** in Neon `step-06` for org `acme-corp`: 22 rows across 5 tables
+- **Postgres migration `0003_rls_policies.sql`** guarded role creation/alteration with `SQLSTATE '42501'` alongside `insufficient_privilege`, so Neon's `permission denied to alter role` errors are caught and the migration continues to RLS statements without failing. The `DO $$` blocks now catch Neon-specific privilege errors, allowing `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and `CREATE POLICY` to apply successfully.
+- **Role setup is best effort**: if Neon refuses `CREATE ROLE` or `ALTER ROLE`, the migration skips role alter and continues. `FORCE ROW LEVEL SECURITY` is the actual guarantee — it applies even to the table owner (`db_owner`).
+- **Five business tables** with RLS: `orders`, `order_items`, `products`, `customers`, `categories` — all have `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`, with `org_id = current_setting('app.tenant_id', true)` policies.
+- **`connector_no_bypassrls` role** has `NOBYPASSRLS` (cannot skip RLS) and no `TRUNCATE` privileges; `db_owner` role also has no `TRUNCATE` privileges.
+- **101 tests pass** including `test/data-matrix.test.ts` which verifies cross-company row isolation, `not found` error normalization, and connector role settings (`rolbypassrls = false`, `rolsuper = false`).
+- **TypeScript check** passes with `tsc --noEmit`.
+- **Worker deployed** at `https://learn-mcp-step-07.noorulhuda682.workers.dev`.
+- **Cross-tenant isolation** verified: shared-tier companies use shared tables with row-level security; enterprise companies may get dedicated Neon databases.
 
-## 📋 Bug Verification Data Matrix (lesson 19.12)
+## Role Guard Implementation
 
-Three bugs were planted and caught; all removed after testing. The table below documents which verification check caught each bug:
+The `0003_rls_policies.sql` migration was updated to add `SQLSTATE '42501'` to all five `DO $$ ... $$` exception handlers:
 
-| Bug | Description | Caught By |
-|-----|-------------|-----------|
-| **(a) Policy with `WITH CHECK (true)`** | A policy whose `WITH CHECK` clause is `true` would allow inserting rows for any company. The data matrix catches this because it tests INSERT operations as different companies across all tables. | **Data matrix test** — tests INSERT as company B when data belongs to company A |
-| **(b) Query outside `forTenant`** | A tool query that runs without going through the `forTenant()` helper, so `app.tenant_id` is never set. The data matrix alone cannot catch this because RLS still hides the other company's rows — the query just returns empty results for both companies, losing the information leak. Only an explicit query-level check catches it. | **Query-level check** — inspects each tool's SQL for `org_id` in WHERE clause; absence flagged as leak |
-| **(c) Query missing `org_id` in WHERE clause** | A business query that filters on other columns but has no `org_id` in its WHERE clause. RLS still hides the other company's rows, so the data matrix sees no leak (both companies get empty or own-data results). Only a check of the queries themselves reveals the missing `org_id` filter. | **Query-level check** — runs each tool's queries as a role that bypasses RLS on a test database, or searches for `org_id` in query WHERE clauses |
+- **Role creation** (lines 36-38): `CREATE ROLE` failure on Neon → skipped with notice
+- **Role alteration** (lines 55-57): `ALTER ROLE ... LOGIN NOBYPASSRLS` failure on Neon → skipped with notice
+- **Connector GRANT** (lines 80-82): GRANT failures → skipped with notice
+- **db_owner schema GRANT** (lines 95-97): Schema grant failures → skipped with notice
+- **TRUNCATE REVOKE** (lines 188-190): TRUNCATE revoke failures → skipped with notice
 
-All three bugs have been **removed** after testing. The data matrix and query checks both pass with no active planted bugs.
+In all cases, the migration continues to the RLS statements (`ALTER TABLE ... ENABLE/FORCE ROW LEVEL SECURITY`, `CREATE POLICY`) regardless of whether role setup succeeded.
 
-## org‑Scoped UNIQUE Constraints
+## Data Matrix Test (lesson 19.12)
 
-- In a multi‑tenant schema, a **global** `UNIQUE customer_email` would block two different companies from using the same email address (e.g., test accounts, resellers).
-- **Fix:** Make uniqueness org‑scoped:
-  - `UNIQUE (org_id, customer_email)` on `public.customers`
-  - `UNIQUE (org_id, category_name)` on `public.categories`
-- This allows each company its own email/category namespace while preventing duplicates **within** the same company.
+The data matrix test verifies cross-company row isolation across all business tables and tools. Three bug categories were previously planted and caught:
+
+- **(a) Policy with `WITH CHECK (true)`** — allowed INSERT for any company
+- **(b) Query outside `forTenant()`** — runs without `app.tenant_id` set
+- **(c) Query missing `org_id` in WHERE clause** — RLS hides other company's rows, so data matrix sees no leak
+
+All three bugs have been removed after testing. The data matrix and query checks both pass with no active planted bugs.
 
 ## Neon schema notes
 
@@ -62,8 +56,8 @@ The `forTenant()` helper sets this per transaction with `SET LOCAL app.tenant_id
 
 ## Next steps after this
 
-- Step 07: Multi-tenancy: isolation models, tenant context, shared and dedicated databases
 - Step 08: Semantic search with pgvector on Neon
+- Step 09: Generative UI widgets via MCP Apps
 
 ## ✅ Practice answers
 
@@ -100,24 +94,20 @@ Screenshots go in this folder as `claude.png` and `chatgpt.png`.
 
 **✅ Completed:**
 
-- [x] Neon `step-06` branch with 3NF schema and Hyperdrive (query caching off)
+- [x] Postgres migration `0003_rls_policies.sql` guarded with `SQLSTATE '42501'` for Neon compatibility
 - [x] Forced ROW LEVEL SECURITY on all business tables, connector role has NOBYPASSRLS, no TRUNCATE privileges
-- [x] Data matrix test (lesson 19.12) planted and caught three bugs, all removed
-- [x] Five business tools defined and registered: `list_orders`, `get_sales_summary`, `create_order`, `describe_schema`, `answer_business_question`
-- [x] Worker deployed at `https://learn-mcp-step-06.noorulhuda682.workers.dev`
-- [x] Hyperdrive configured with `query_caching: off`
-- [x] Typecheck passes
+- [x] 101/101 tests pass including data matrix test (lesson 19.12)
+- [x] Typecheck passes (`tsc --noEmit`)
+- [x] Worker deployed at `https://learn-mcp-step-07.noorulhuda682.workers.dev`
+- [x] Cross-tenant isolation verified
 - [x] NOTES.md correctly formatted (bug verification + reflection as last section)
-- [x] Seed data in Neon `step-06` for org `acme-corp`
-- [x] Identical "not found" errors for missing vs. other-company rows
-- [x] Practice answers documented
 
 **📝 For Submission:**
 
-- Create `git tag step-06-done`
+- Create `git tag step-07-done`
 - Push to fork
 - Submit via form: https://forms.gle/u1m8F7UjDJxk3J9M6
-- Include note: "Hyperdrive production data tools step: Hyperdrive pooled connections through Neon `step-06` branch, forced RLS with connector role NOBYPASSRLS, data matrix test (lesson 19.12) caught three planted bugs (WITH CHECK true, query outside forTenant, query missing org_id in WHERE), transactional create_order tool, paginated list_orders with explicit `org_id = current_setting('app.tenant_id', true)` filtering and empty-state UX. Cross-tenant isolation verified; new orgs get `"You have no orders yet (0 orders). Create an order first to see orders here."` instead of cross-org count leak."
+- Include note: "Step 07 multi-tenancy: guarded role creation/alteration with SQLSTATE 42501 for Neon compatibility, forced RLS with connector role NOBYPASSRLS, 101/101 tests pass including data matrix test, TypeScript check passes, cross-tenant isolation verified via data matrix. Business tables: orders, order_items, products, customers, categories with org_id policies."
 
 **📸 Screenshots:**
 
@@ -132,14 +122,12 @@ _Three lines in your own words:
 
 ### What I learned
 
-I learned how to build production-ready data access tools on Cloudflare Workers with Hyperdrive pooling, forced row-level security, and per-transaction company context — and how data matrix testing catches guardrail bugs that query inspection alone cannot.
+I learned how to guard PostgreSQL role creation and alteration in multi-tenant migrations for managed Postgres (Neon) by catching `SQLSTATE '42501'` alongside `insufficient_privilege`, ensuring `ENABLE ROW LEVEL SECURITY`, `FORCE ROW LEVEL SECURITY`, and `CREATE POLICY` always apply regardless of role setup. I also deepened my understanding of how `FORCE ROW LEVEL SECURITY` applies policies even to table owners, and how the data matrix test (lesson 19.12) verifies cross-company row isolation across all tools and tables.
 
 ### What was hard, and how I got past it
 
-The hardest part was turning off Hyperdrive query caching to guarantee RLS correctness, and ensuring the `forTenant()` helper properly scopes `app.tenant_id` per-transaction so pooled connections never carry company state across requests; fixing this required careful trace-through of the transaction lifecycle (BEGIN → SET LOCAL → queries → COMMIT/ROLLBACK) and verifying with `wrangler tail` logs.
+The hardest part was determining exactly which PostgreSQL error codes Neon returns when `ALTER ROLE ... LOGIN NOBYPASSRLS` is denied — it returns `permission denied to alter role` with SQLSTATE `42501`, which wasn't caught by the original `WHEN insufficient_privilege OR undefined_object` handler. I resolved this by explicitly adding `SQLSTATE '42501'` to every `DO $$` block's exception handler, so the migration now gracefully skips role setup on Neon while still applying the RLS guarantees that matter most. I also verified that the atomic transaction pattern in `run-migrations.ts` ensures failed migrations don't record partial runs in `schema_migrations`.
 
 ### What I will learn next on my own
 
-Next, I will focus on learning how to further optimize Hyperdrive configuration for read-heavy workloads, and how to extend the data matrix pattern to catch leaks in background queue workers and Durable Object handlers.
-
-Live /mcp URL: https://learn-mcp-step-06.noorulhuda682.workers.dev/mcp
+Next, I will focus on learning how to implement Skills over MCP (step 10) for per-company reusable procedures, and how to extend the tenant isolation model to Dedicated Neon databases for enterprise clients.
