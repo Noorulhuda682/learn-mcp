@@ -1,0 +1,63 @@
+{
+	// Wrangler config for this step. Each step deploys as its own Worker,
+	// so this name must stay unique (see AGENTS.md, "Copying a step").
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "learn-mcp-step-07",
+	"main": "src/index.ts",
+	// Better Auth imports "zod" and the MCP SDK imports "zod/v4". Bundled as two
+	// copies, Zod's lazy schemas fail at startup ("ZodLazy is not a constructor").
+	// This alias makes both imports use one copy. See the step README.
+	"alias": {
+		"zod/v4": "zod"
+	},
+	// Pins the runtime behaviour to this date (UTC). Node.js compatibility
+	// is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
+	"compatibility_date": "2026-12-15",
+	// The notes namespace. Each step has its own namespace so no step shares
+	// notes with another. This id is still the step-06 namespace inherited when
+	// the step was copied; before deploying step 7, create a new one with:
+	//   npx wrangler kv namespace create learn-mcp-step-07-notes
+	// and replace the id below with the new namespace's id.
+	"kv_namespaces": [
+		{
+			"binding": "learn_mcp_step_07_notes",
+			"id": "59cbee66d76942b29d71c44f529526b8"
+		}
+	],
+	// The auth database (Better Auth users, sessions, clients and organizations).
+	// D1 holds auth data only; business data goes to Neon from step 5.
+	// Still the step-06 auth database inherited when the step was copied; create
+	// a fresh step-07 one and replace both database_name and database_id:
+	//   npx wrangler d1 create learn-mcp-step-07-auth
+	"d1_databases": [
+		{
+			"binding": "AUTH_DB",
+			"database_name": "learn-mcp-step-07-auth",
+			"database_id": "579997ec-0712-44d5-b734-8462c8ef2ba9"
+		}
+	],
+	// Hyperdrive configs. The Worker reaches Neon only through Hyperdrive and
+	// holds no direct connection string. query_caching is off to prevent cached
+	// queries (which don't see the app.tenant_id setting) from leaking one
+	// company's rows to another (book lesson 19.10).
+	// Still the step-06 config inherited when the step was copied; create a new
+	// shared config for this step before deploying:
+	//   npx wrangler hyperdrive create learn-mcp-step-07 --caching-disabled
+	//
+	// HYPERDRIVE_ENTERPRISE points at a dedicated Neon database for enterprise
+	// companies (see TENANCY.md and src/tenant/router.ts). The id below is a
+	// placeholder so local tests can bind the name; replace it with the real
+	// config id from `wrangler hyperdrive create learn-mcp-step-07-enterprise
+	// --caching-disabled` before deploying. Locally, vitest.config.mts supplies
+	// a local connection string for both bindings.
+	"hyperdrive": [
+		{
+			"binding": "HYPERDRIVE",
+			"id": "e46694e5daef441b8906a07fc5c8dca4"
+		},
+		{
+			"binding": "HYPERDRIVE_ENTERPRISE",
+			"id": "3b9264b966ea4e4f83d36981cc186f46"
+		}
+	]
+}
