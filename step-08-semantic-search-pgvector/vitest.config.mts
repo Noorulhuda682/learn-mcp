@@ -28,6 +28,10 @@ export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.jsonc" },
+      // Unit tests and CI run locally and need no Cloudflare login or network:
+      // remote bindings (Workers AI, Hyperdrive) stay off and the deterministic
+      // test embedder is selected instead of @cf/baai/bge-m3.
+      remoteBindings: false,
       miniflare: {
         bindings: {
           // The tests call the Worker at https://example.com, so its public origin is set to match.
@@ -37,6 +41,9 @@ export default defineConfig({
           // The fake identity provider the SSO tests register. Real deployments list
           // only the IdP origins they have vetted.
           SSO_TRUSTED_IDP_ORIGINS: "https://idp.acme.com",
+          // Passages and queries both use the deterministic 1,024-dimension test
+          // embedder, so tests need no Workers AI call and stay comparable.
+          EMBEDDING_PROVIDER: "test",
           TEST_MIGRATIONS: migrations,
         },
       },

@@ -1,11 +1,11 @@
-# Agent Handoff — Step 08 (Stage 1 complete)
+# Agent Handoff — Step 08 (Stage 4 complete)
 
 Date: 2026-12-21 (UTC)
 Working directory: `step-08-semantic-search-pgvector/`
 
 ## Current state
 
-Stage 1 code copy, Stage 2 retrieval plan and Stage 3 pgvector migration are complete. No AI binding, embedder, retrieval tools, seeds or eval script have been added yet (Stage 4 and later).
+Stages 1–4 are complete: step 07 code copy, retrieval plan, pgvector migration, and AI binding + embedder + seed policies/product descriptions. No retrieval tools (`search_sales_policy`, `find_products`, `add_policy_document`), `evals/retrieval.json` or `eval:retrieval` script have been added yet (Stages 5–7).
 
 - Source copied from: `step-07-multi-tenancy/`
 - `step-07-multi-tenancy/` was not modified.
@@ -24,6 +24,7 @@ Stage 1 code copy, Stage 2 retrieval plan and Stage 3 pgvector migration are com
 | KV notes namespace | binding `learn_mcp_step_08_notes` / `68ade8bfaf2d48b4bef3d7fc02614102` | Configured |
 | Hyperdrive shared (`HYPERDRIVE`) | `00000000000000000000000000000000` | TODO placeholder; create fresh step-08 config with caching disabled |
 | Hyperdrive enterprise (`HYPERDRIVE_ENTERPRISE`) | `00000000000000000000000000000001` | TODO placeholder; create fresh step-08 config with caching disabled |
+| Workers AI binding | `AI` (`"ai": { "binding": "AI" }`) | Configured in `wrangler.jsonc`; generated `Env` has `AI: Ai` |
 | Local test Postgres DB | `learn_mcp_step_08_test` | Created and migrated locally (`0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search`; recorded in `public.schema_migrations`) |
 
 ## Files copied and renames applied
@@ -81,8 +82,9 @@ Note: the first `vitest` attempt failed before running tests because of the `202
 4. Set fresh production secrets (do not reuse step-07 values):
    - `npx wrangler secret put BETTER_AUTH_SECRET`
    - `npx wrangler secret put BETTER_AUTH_URL` using the new step-08 Worker URL
-5. Create a Workers AI API token and store it only in a git-ignored file Wrangler does not read as its deploy token, e.g. `.env.workers-ai` with `WORKERS_AI_API_TOKEN=...` (never `CLOUDFLARE_API_TOKEN`).
-6. Do not deploy until explicitly asked.
+5. Create a Workers AI API token and store it only in a git-ignored file Wrangler does not read as its deploy token, e.g. `.env.workers-ai` with `WORKERS_AI_API_TOKEN=...` and `WORKERS_AI_ACCOUNT_ID=...` (never `CLOUDFLARE_API_TOKEN`); optionally set `EMBED_ORG_IDS=<acme-org-id>,<globex-org-id>` to seed your real Better Auth companies.
+6. Run the measured `npm run embed` with the real `bge-m3` model once the database is ready; preview with `npm run embed -- --dry-run` or seed locally with `EMBEDDING_PROVIDER=test`.
+7. Do not deploy until explicitly asked.
 
 ## Stage 2 retrieval plan (planning only — no code written yet)
 
@@ -141,9 +143,31 @@ All tools use Zod 4 `z.object` input/output schemas, structured content plus sho
 - Verified as `connector_no_bypassrls`: own-tenant visibility, cross-tenant insert refused with SQLSTATE `42501`, zero rows with no `app.tenant_id`, and passage cascade delete. Verified both roles have `rolbypassrls = false`, no `TRUNCATE`, and the pgvector extension is installed (`0.8.6` locally).
 - Stage 3 gate passed: `npm run typecheck` and `npx vitest run` (15 files, 101 tests). No git commit or push was run.
 
+## Stage 4: AI binding, embeddings and seed policies (complete)
+
+- `wrangler.jsonc`: added `"ai": { "binding": "AI" }`; kept `compatibility_date` `2026-12-15`, D1/KV IDs and Hyperdrive TODO placeholders unchanged. `npm run typecheck` regenerated `worker-configuration.d.ts` with `AI: Ai`.
+- `src/embeddings/embed.ts`:
+  - `EMBEDDING_MODEL = "@cf/baai/bge-m3"`, `EMBEDDING_DIMENSIONS = 1024`, `TEST_EMBEDDING_MODEL = "test-deterministic-bge-m3-1024"`.
+  - `embedWithWorkersAi()` uses the `AI` binding in batches of 32; `validateEmbeddingVectors()` requires exactly 1,024 finite numbers per vector and the expected vector count, throwing `EmbeddingDimensionError` otherwise.
+  - `createEmbedder(env)` selects Workers AI by default and the deterministic test embedder when `EMBEDDING_PROVIDER=test`; unknown providers/missing `AI` throw clear errors.
+  - `createTestEmbedder()` uses normalized word tokens + bigrams hashed into 1,024 buckets (two FNV-1a positions, L2-normalized), deterministic across Workers/Node/CI with no network.
+  - `assertSameEmbeddingModel()` throws `EmbeddingModelMismatchError` on a model mismatch. Same-model rule recorded in `NOTES.md`: two models' vectors are not comparable even at equal length; re-embed all passages if the model changes.
+- `vitest.config.mts`: added top-level `remoteBindings: false` and `EMBEDDING_PROVIDER: "test"` binding, so tests/CI need no network or Cloudflare login.
+- `src/embeddings/policies.ts`:
+  - `splitNumberedRules()` returns one passage per numbered rule with stable 1-based line numbers (throws `PolicyDocumentFormatError` on unnumbered/empty input).
+  - `POLICY_COMPANIES`: Acme Distributors (`acme-corp` default, 10% standard new-customer discount limit) and Globex Retail (`globex-corp` default, 15% limit); each has `discounts.md`, `returns.md` and `credit-terms.md` with 3 numbered rules each (9 passages).
+  - `SAMPLE_PRODUCT_DESCRIPTIONS` maps sample product IDs (including `vaccine-cooler`) to one plain description sentence.
+- `src/embeddings/seed.ts`: `prepareCompanySeed()` embeds all passages/product descriptions before the transaction; `writePreparedCompanySeed()` replaces each document atomically and updates matching `products.description` + `description_embedding` inside the tenant transaction; `seedCompanyContent()` wraps it in `db.withTenant()`.
+- `scripts/embed.ts` + `npm run embed`:
+  - Real run reads `WORKERS_AI_API_TOKEN` and `WORKERS_AI_ACCOUNT_ID` from git-ignored `.env.workers-ai` (or shell) and calls the Workers AI REST endpoint with `@cf/baai/bge-m3`; never reads `CLOUDFLARE_API_TOKEN`, and fails clearly when credentials are missing.
+  - `npm run embed -- --dry-run` previews with no token/network/writes; `EMBEDDING_PROVIDER=test` runs offline against `DATABASE_URL`/`TEST_DATABASE_URL`; optional `EMBED_ORG_IDS=<a>,<b>` maps the two policy sets to real org IDs.
+  - Verified `--help`, `--dry-run`, missing-token failure, and a local `EMBEDDING_PROVIDER=test` seed (3 docs / 9 passages per company; local check rows cleaned up).
+- Tests added: `test/embeddings/embed.test.ts` (8), `test/embeddings/policies.test.ts` (3), `test/embeddings/seed.test.ts` (2). Full gate passed: `npm run typecheck` + `npx vitest run` -> **18 test files, 114 tests passed** (101 existing + 13 new). No git commit or push was run.
+- `tsconfig.json`: added `allowImportingTsExtensions: true` so `scripts/embed.ts` can run under Node 26's native TypeScript stripping while importing `.ts` modules; `noEmit` remains true.
+
 ## Next action
 
-**Stage 4: AI binding, embedder and seed policies** — add the Workers AI `AI` binding and `@cf/baai/bge-m3` embedder with 1,024-dimension validation, deterministic test embedder via env var with `remoteBindings: false`, and `npm run embed` to load numbered policy passages and product descriptions per tenant. Remote `npm run migrate` against the Neon `step-08` branch and enterprise DB remains pending until the branch and Hyperdrive IDs exist.
+**Stage 5: search tools** — add `search_sales_policy` and `find_products` (tenant-scoped retrieval with citations and abstention threshold) using the same active embedder from `src/embeddings/embed.ts`. Real `npm run migrate` and the measured `npm run embed` on Neon still wait on the `step-08` branch, fresh Hyperdrive IDs, and Workers AI token/account ID (never `CLOUDFLARE_API_TOKEN`). No git commit or push.
 
 ## Security note
 

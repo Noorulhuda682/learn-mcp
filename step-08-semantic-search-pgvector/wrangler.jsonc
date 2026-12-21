@@ -37,6 +37,12 @@
 			"database_id": "e5ab6ef5-c2df-464e-8877-82a38437e1eb"
 		}
 	],
+	// Workers AI binding. The server embeds policy passages, product descriptions
+	// and search questions with @cf/baai/bge-m3 (1,024 dimensions). Tests use a
+	// deterministic test embedder instead and keep remote bindings off.
+	"ai": {
+		"binding": "AI"
+	},
 	// Hyperdrive configs. The Worker reaches Neon only through Hyperdrive and
 	// holds no direct connection string. query_caching is off to prevent cached
 	// queries (which don't see the app.tenant_id setting) from leaking one

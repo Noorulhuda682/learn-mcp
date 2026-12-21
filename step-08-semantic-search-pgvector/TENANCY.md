@@ -149,9 +149,9 @@ email verification or company SSO before relying on invitations for real staff.
 
 Run with `npm test` from `step-08-semantic-search-pgvector/`.
 
-Latest verified run: **15 test files, 101 tests passed** (the 84 existing tests
-plus 17 new tenancy tests in `test/tenancy/`), exit code 0. `npm run typecheck`
-(`wrangler types && tsc`) also passes.
+Latest verified run: **18 test files, 114 tests passed** (the 101 existing tests
+plus 13 new embedding, policy-splitting and seed tests in `test/embeddings/`), exit
+code 0. `npm run typecheck` (`wrangler types && tsc`) also passes.
 
 The new suite uses a shared-tier company and an enterprise-tier company:
 

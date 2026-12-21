@@ -97,6 +97,35 @@ All tool inputs/outputs use Zod 4 `z.object(...)` schemas, set annotations corre
   - Transaction test as `connector_no_bypassrls`: company A sees its own 1 document and 1 passage; inserting for company B under company A's setting fails with SQLSTATE `42501`; with no `app.tenant_id` set, 0 rows are visible; deleting the document cascades its passage to 0.
 - Stage 3 gate passed: `npm run typecheck` succeeded and `npx vitest run` passed (15 test files, 101 tests).
 
+## Stage 4 progress: AI binding, embeddings and seed policies
+
+- Added the Workers AI binding `"ai": { "binding": "AI" }` to `wrangler.jsonc` (keeping `compatibility_date` at `2026-12-15`, the D1/KV IDs and the Hyperdrive TODO placeholders unchanged) and regenerated `worker-configuration.d.ts` with `npm run typecheck`; `Env` now includes `AI: Ai`.
+- Added `src/embeddings/embed.ts`:
+  - `EMBEDDING_MODEL = "@cf/baai/bge-m3"` and `EMBEDDING_DIMENSIONS = 1024`.
+  - `embedWithWorkersAi()` calls the Worker's `AI` binding in batches of 32 and validates every returned vector with `validateEmbeddingVectors()`: each vector must have exactly 1,024 finite numbers, and the vector count must match the input count. Any mismatch throws `EmbeddingDimensionError` (loud failure, never stores a malformed vector).
+  - `createEmbedder(env)` selects the real Workers AI embedder by default, or the deterministic test embedder when `EMBEDDING_PROVIDER=test`. Unknown providers and a missing `AI` binding fail with a clear message.
+  - `createTestEmbedder()` hashes normalized word tokens (and adjacent word pairs) into 1,024 buckets with two FNV-1a hashes and L2-normalizes the vector, so it is deterministic across Workers, Node and CI runs with no network or Cloudflare login.
+  - `assertSameEmbeddingModel(passageModel, queryModel)` throws `EmbeddingModelMismatchError` if the two sides differ.
+- Configured `vitest.config.mts` with `remoteBindings: false` and the `EMBEDDING_PROVIDER: "test"` binding, so unit tests and CI need no remote Workers AI/Hyperdrive binding, no network and no Cloudflare login.
+- Added `src/embeddings/policies.ts`:
+  - Two companies, Acme Distributors (`acme-corp` by default, standard new-customer discount limit **10%**) and Globex Retail (`globex-corp` by default, limit **15%**). Each has three short documents (`discounts.md`, `returns.md`, `credit-terms.md`) as numbered rules, three rules per document (9 passages per company).
+  - `splitNumberedRules()` returns one passage per numbered rule with stable 1-based line numbers and rejects unnumbered/empty documents.
+  - `SAMPLE_PRODUCT_DESCRIPTIONS` gives each sample product one plain descriptive sentence (including `vaccine-cooler`, for the cold-storage example); existing matching product rows get the description and its embedding per tenant.
+- Added `src/embeddings/seed.ts` and `npm run embed` (`scripts/embed.ts`):
+  - Embeds all passages and product descriptions before opening any database transaction, then writes each company's rows inside `TenantDatabase.withTenant()` / `forTenant()` (`set_config('app.tenant_id', ..., true)`), so forced RLS only accepts that company's rows. Policy documents are replaced atomically (delete document cascades passages, then insert), so reruns are idempotent; matching product rows get `description` and `description_embedding`.
+  - Real runs read `WORKERS_AI_API_TOKEN` and `WORKERS_AI_ACCOUNT_ID` from git-ignored `.env.workers-ai` (root `.gitignore` already ignores `.env.*`) or the shell and call the Workers AI REST endpoint with `@cf/baai/bge-m3`. The script never reads `CLOUDFLARE_API_TOKEN` (Wrangler's deploy token), and the error message says so.
+  - No-token modes: `npm run embed -- --dry-run` previews companies, documents, passages and product descriptions without network or writes; `EMBEDDING_PROVIDER=test` uses the deterministic test embedder locally. A real run with no token fails clearly (verified).
+  - `EMBED_ORG_IDS=<org-a>,<org-b>` optionally maps the two sample policy sets to real Better Auth company IDs; otherwise the defaults `acme-corp,globex-corp` are used. The connection comes from `DATABASE_URL` or `TEST_DATABASE_URL`.
+  - Verified dry-run, `--help`, missing-token failure, and a `EMBEDDING_PROVIDER=test` seed against local Postgres (3 documents and 9 passages per company; test rows cleaned up afterward). The measured real `bge-m3` run still waits on a `WORKERS_AI_API_TOKEN`/account ID and the Neon `step-08` database URL.
+- Added tests:
+  - `test/embeddings/embed.test.ts`: 1,024-dimension/finite/count guards, deterministic normalized test embedder and ranking sanity check, test-runtime binding, unknown provider, and same-model consistency check.
+  - `test/embeddings/policies.test.ts`: numbered-rule splitting/errors, two companies' documents, and 10% < 15% discount limits.
+  - `test/embeddings/seed.test.ts`: per-tenant seeding of passages and product descriptions, 1,024 dimensions, cross-tenant filter returns no rows under forced RLS, and idempotent rerun.
+
+### Why query and passage embeddings must use the same model
+
+An embedding model defines its own coordinate space: its 1,024 numbers only mean something relative to vectors produced by that same model (and same version/provider). Two different models can both return 1,024-dimension vectors, but their axes are unrelated, so cosine distance between a query embedded by model B and a passage embedded by model A is meaningless. That is why passages and search questions must both use `@cf/baai/bge-m3` in production (and both use the deterministic test embedder in tests/CI), why the seed script logs and asserts its model, and why `assertSameEmbeddingModel()` exists. If the model ever changes, every stored passage embedding must be regenerated before searching again.
+
 ## Status
 
-Stage 3 complete. Next: Stage 4 (AI binding, embedder and seed policies). Remote `npm run migrate` against the Neon `step-08` branch and enterprise DB still waits on the branch and Hyperdrive IDs.
+Stage 4 complete (AI binding, embedding module, test embedder, seed policies/product descriptions, `npm run embed`, tests and docs). Stage 4 gate passed: `npm run typecheck` and `npx vitest run` (**18 test files, 114 tests**). Next: Stage 5 (search tools). Remote `npm run migrate` and the real measured `npm run embed` against the Neon `step-08` branch and enterprise DB still wait on the branch, Hyperdrive IDs, and a Workers AI token/account ID. No git commit or push was run.
