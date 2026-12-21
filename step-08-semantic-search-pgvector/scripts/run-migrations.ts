@@ -1,5 +1,8 @@
 // Runs every pending Postgres migration from postgres/migrations/ against the
-// shared tenant database and each dedicated tenant database.
+// shared tenant database and each dedicated tenant database. Files are applied
+// in sorted filename order; this includes 0005_semantic_search.sql (pgvector
+// extension, policy tables, product embedding columns and forced RLS) for both
+// the shared database and every enterprise/tenant database.
 //
 //   npm run migrate
 //

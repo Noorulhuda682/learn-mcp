@@ -2,7 +2,8 @@ import { defineConfig } from "vitest/config";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 
 // Tests run locally, where Hyperdrive has no remote Neon connection. Point it at a
-// local Postgres test database that has the business schema and RLS migration applied.
+// local Postgres test database that has every postgres/migrations/*.sql applied,
+// including 0005_semantic_search.sql (pgvector extension and policy tables).
 // Override it with CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE or
 // TEST_DATABASE_URL in your shell.
 process.env.CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE ??=

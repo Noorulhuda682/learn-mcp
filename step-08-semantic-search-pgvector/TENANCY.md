@@ -107,10 +107,11 @@ email verification or company SSO before relying on invitations for real staff.
    npx wrangler d1 migrations apply <auth-database-name> --remote
    ```
 
-2. **Postgres migrations on every tenant database.** Business schema, forced RLS
-   and `company_settings` live in `postgres/migrations/` (`0001_business_schema.sql`,
-   `0003_rls_policies.sql`, `0004_company_settings.sql`). Apply pending files to
-   the shared database and every dedicated database in one run:
+2. **Postgres migrations on every tenant database.** Business schema, forced RLS,
+   `company_settings` and pgvector semantic search tables live in
+   `postgres/migrations/` (`0001_business_schema.sql`, `0003_rls_policies.sql`,
+   `0004_company_settings.sql`, `0005_semantic_search.sql`). Apply pending files
+   to the shared database and every dedicated database in one run:
 
    ```bash
    DATABASE_URL='postgres://owner:...@shared-host/db' \
@@ -176,4 +177,5 @@ database because a local Hyperdrive has no remote Neon connection. The RLS tests
 therefore exercise the real policies, while the router test proves the enterprise
 binding is selected; in deployment the enterprise binding points at that
 customer's own Neon database. The local database migration run applied
-`0001_business_schema`, `0003_rls_policies` and `0004_company_settings`.
+`0001_business_schema`, `0003_rls_policies`, `0004_company_settings` and
+`0005_semantic_search`.

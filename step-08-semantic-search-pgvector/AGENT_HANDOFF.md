@@ -5,7 +5,7 @@ Working directory: `step-08-semantic-search-pgvector/`
 
 ## Current state
 
-Stage 1 is complete: step-07 code was copied into step-08 with its own Worker and resource bindings. No pgvector/retrieval code has been added yet. Stage 2 is the retrieval plan only (no code) per the step-08 README.
+Stage 1 code copy, Stage 2 retrieval plan and Stage 3 pgvector migration are complete. No AI binding, embedder, retrieval tools, seeds or eval script have been added yet (Stage 4 and later).
 
 - Source copied from: `step-07-multi-tenancy/`
 - `step-07-multi-tenancy/` was not modified.
@@ -24,7 +24,7 @@ Stage 1 is complete: step-07 code was copied into step-08 with its own Worker an
 | KV notes namespace | binding `learn_mcp_step_08_notes` / `68ade8bfaf2d48b4bef3d7fc02614102` | Configured |
 | Hyperdrive shared (`HYPERDRIVE`) | `00000000000000000000000000000000` | TODO placeholder; create fresh step-08 config with caching disabled |
 | Hyperdrive enterprise (`HYPERDRIVE_ENTERPRISE`) | `00000000000000000000000000000001` | TODO placeholder; create fresh step-08 config with caching disabled |
-| Local test Postgres DB | `learn_mcp_step_08_test` | Created and migrated locally (0001, 0003, 0004) |
+| Local test Postgres DB | `learn_mcp_step_08_test` | Created and migrated locally (`0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search`; recorded in `public.schema_migrations`) |
 
 ## Files copied and renames applied
 
@@ -84,9 +84,66 @@ Note: the first `vitest` attempt failed before running tests because of the `202
 5. Create a Workers AI API token and store it only in a git-ignored file Wrangler does not read as its deploy token, e.g. `.env.workers-ai` with `WORKERS_AI_API_TOKEN=...` (never `CLOUDFLARE_API_TOKEN`).
 6. Do not deploy until explicitly asked.
 
+## Stage 2 retrieval plan (planning only — no code written yet)
+
+### Plain-words model
+
+- **Passage:** one rule-sized chunk stored with `document_id` and `line` for citation.
+- **Embedding:** a list of numbers representing meaning; similar meaning → similar numbers.
+- **1,024 dimensions:** `@cf/baai/bge-m3` produces exactly 1,024 numbers; database columns use `vector(1024)` and inserts/queries fail loudly on a mismatch.
+- **Cosine distance (`<=>`):** smaller distance = closer meaning; similarity is `1 - (embedding <=> query_embedding)`.
+- **Threshold:** minimum similarity accepted as a real match; tuned with the question set and recorded in `NOTES.md`.
+- **Abstention:** when nothing clears the threshold, return no passages, `abstained: true`, and an instruction to say the policies do not cover it rather than guessing.
+- **Same-model rule:** passages and queries must use the same model (or same deterministic test embedder); equal dimensions from different models are not comparable.
+
+### 1. Tables and migration
+
+- New `postgres/migrations/0005_semantic_search.sql`:
+  - `CREATE EXTENSION IF NOT EXISTS vector;`
+  - `policy_documents`: `org_id`, `document_id`, `title`, timestamps, PK `(org_id, document_id)`.
+  - `policy_passages`: `org_id`, `document_id`, `line > 0`, `content`, `embedding vector(1024)`, PK `(org_id, document_id, line)`, composite FK `(org_id, document_id)` → `policy_documents` `ON DELETE CASCADE`.
+  - `products`: add `description TEXT` and `description_embedding vector(1024)`; sample product sentences are defined in the migration and applied per tenant by `npm run embed` inside the tenant transaction because forced RLS hides rows without `app.tenant_id`.
+- **Forced RLS** on both new tables: `ENABLE` + `FORCE ROW LEVEL SECURITY`, idempotent `FOR ALL` policy with both `USING` and `WITH CHECK` on `org_id = current_setting('app.tenant_id', true)`. `products` keeps its existing forced RLS policy. Connector gets least-privilege grants; `TRUNCATE` revoked.
+- Migration applies to both shared (`DATABASE_URL`) and enterprise/dedicated (`TENANT_DATABASE_URLS`) databases through `npm run migrate`. Tools use `db.withTenant(tenant, ...)` (router picks `HYPERDRIVE` vs `HYPERDRIVE_ENTERPRISE` and sets `app.tenant_id` per transaction) plus explicit `org_id` filters as defence in depth; company ID never comes from tool input. Initial searches use exact scans; HNSW + `EXPLAIN` deferred to Stage 8.
+
+### 2. Embedding setup
+
+- Add `AI` binding in `wrangler.jsonc`; embed helper calls `env.AI.run("@cf/baai/bge-m3", { text: [...] })` and validates every vector is exactly 1,024 finite numbers, failing loudly otherwise.
+- Deterministic test embedder selected via env var (`EMBEDDING_PROVIDER=test`), 1,024-dim stable hash/feature vector; `vitest.config.mts` sets `EMBEDDING_PROVIDER: "test"` and `remoteBindings: false` so tests/CI need no network/Cloudflare login.
+- `npm run embed` runs locally: seeds two companies' short numbered sales policies (discounts, returns, credit terms; lower discount limit for one), sets product descriptions, embeds passages/descriptions with real `bge-m3`, and loads them per tenant transaction. Uses `WORKERS_AI_API_TOKEN` from git-ignored `.env.workers-ai` (never `CLOUDFLARE_API_TOKEN`).
+- Both passages and queries always use the same active model/embedder.
+
+### 3. New tools
+
+- **`search_sales_policy`** (read-only): embeds query; in tenant transaction finds up to 3 nearest passages by cosine distance for that company only; returns `document_id`, `line`, `content`, similarity. If no passage meets the threshold, returns `abstained: true`, empty passages, and a message telling the model the policies don't cover it and not to guess; otherwise text instructs citing document and line.
+- **`find_products`** (read-only): embeds query; searches `products.description_embedding` within the company; returns up to 3 matching products above threshold with description/similarity and citation instruction, or a clear no-match result.
+- **`add_policy_document`** (admin only): validates document ID/title/content size limits; re-checks current role from D1 before writing; splits into one passage per numbered rule; embeds via Worker `AI` binding; atomically replaces the company's document and cascaded passages in one tenant transaction; clear errors for members, demoted admins and oversized documents. Annotations: not read-only, destructive replacement, idempotent, no open world.
+
+All tools use Zod 4 `z.object` input/output schemas, structured content plus short text summary, proper annotations, and recoverable errors.
+
+### 4. Retrieval eval and CI gate
+
+- `evals/retrieval.json`: 12 questions, 6 per company — 5 answerable with expected `document_id` + `line`, 1 off-topic expected `abstain` (10 answerable + 2 abstain).
+- `npm run eval:retrieval` runs the same tenant-scoped retrieval path against seeded data for both companies and reports found-in-top-three and correct abstentions.
+- CI runs it with the test embedder (`EMBEDDING_PROVIDER=test`, no network/login) and exits non-zero if either metric drops below the committed baseline. The measured local run uses real `bge-m3` to tune the threshold and records metrics and threshold in `NOTES.md`.
+
+## Stage 3: pgvector migration (complete)
+
+- Added `postgres/migrations/0005_semantic_search.sql`:
+  - `CREATE EXTENSION IF NOT EXISTS vector;`
+  - `policy_documents` (`org_id`, `document_id`, `title`, `created_at`, `updated_at`, PK `(org_id, document_id)`).
+  - `policy_passages` (`org_id`, `document_id`, `line > 0`, `content`, `embedding vector(1024) NOT NULL`, PK `(org_id, document_id, line)`, composite FK `(org_id, document_id)` → `policy_documents` `ON DELETE CASCADE`).
+  - `products.description TEXT` and `products.description_embedding vector(1024)` via `ADD COLUMN IF NOT EXISTS`.
+  - Forced RLS (`ENABLE` + `FORCE`) and idempotent `FOR ALL` policies with `USING` + `WITH CHECK` on `policy_documents` and `policy_passages`; `products` forced RLS reasserted (its existing policy covers new columns).
+  - Guarded role statements catching `insufficient_privilege OR SQLSTATE '42501' OR undefined_object`; `NOBYPASSRLS` reasserted for `connector_no_bypassrls` and `db_owner` when present; least-privilege `SELECT, INSERT, UPDATE, DELETE` grants on both policy tables; `TRUNCATE` revoked.
+- `scripts/run-migrations.ts` already discovers every `.sql` file in `postgres/migrations/` in sorted order and applies it to `DATABASE_URL` (shared) and comma-separated `TENANT_DATABASE_URLS` (enterprise/dedicated), recording versions in `public.schema_migrations`. Updated its header comment to explicitly note `0005_semantic_search.sql` is covered for both targets. `vitest.config.mts` comment updated to require all `postgres/migrations/*.sql` on the local test DB.
+- Local test DB `learn_mcp_step_08_test` migrated through the runner; a temporary second local database verified the shared + enterprise/dedicated runner path (then dropped).
+- Verified as `connector_no_bypassrls`: own-tenant visibility, cross-tenant insert refused with SQLSTATE `42501`, zero rows with no `app.tenant_id`, and passage cascade delete. Verified both roles have `rolbypassrls = false`, no `TRUNCATE`, and the pgvector extension is installed (`0.8.6` locally).
+- Stage 3 gate passed: `npm run typecheck` and `npx vitest run` (15 files, 101 tests). No git commit or push was run.
+
 ## Next action
 
-**Stage 2: Retrieval plan — no code.** Read step-08 README lessons 19.13–19.16, field guide F4, and Neon pgvector docs, then plan tables/migration, passages, bge-m3 embeddings (1,024 dimensions), tenant-scoped search under forced RLS, tools, and the retrieval question set.
+**Stage 4: AI binding, embedder and seed policies** — add the Workers AI `AI` binding and `@cf/baai/bge-m3` embedder with 1,024-dimension validation, deterministic test embedder via env var with `remoteBindings: false`, and `npm run embed` to load numbered policy passages and product descriptions per tenant. Remote `npm run migrate` against the Neon `step-08` branch and enterprise DB remains pending until the branch and Hyperdrive IDs exist.
 
 ## Security note
 
