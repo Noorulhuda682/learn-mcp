@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "description": "Three product-code/SKU queries for comparing pure vector search with PostgreSQL full-text hybrid search in find_products.",
+  "products": [
+    {
+      "productId": "SKU-4471-B",
+      "productName": "Replacement Water Filter Cartridge",
+      "description": "A replacement water filter cartridge for countertop water dispensers."
+    },
+    {
+      "productId": "SKU-2290-K",
+      "productName": "Insulated Shipping Liner",
+      "description": "A reusable insulated liner that keeps chilled food cold during local delivery."
+    },
+    {
+      "productId": "SKU-8815-M",
+      "productName": "Thermal Receipt Paper Roll",
+      "description": "A box of ten thermal receipt paper rolls for point-of-sale printers."
+    }
+  ],
+  "queries": [
+    {
+      "query": "SKU-4471-B",
+      "expectedProductId": "SKU-4471-B"
+    },
+    {
+      "query": "SKU-2290-K",
+      "expectedProductId": "SKU-2290-K"
+    },
+    {
+      "query": "SKU-8815-M",
+      "expectedProductId": "SKU-8815-M"
+    }
+  ]
+}

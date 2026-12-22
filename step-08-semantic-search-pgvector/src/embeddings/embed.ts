@@ -242,6 +242,15 @@ export function createTestEmbedder(): Embedder {
   };
 }
 
+// The model the environment selects, before creating an embedder. Writing a
+// passage and searching for it later both call createEmbedder(env), and this
+// helper lets the write path assert that the active embedder's model is the
+// one the environment expects, so two vector spaces cannot be mixed.
+export function expectedEmbeddingModel(env: EmbeddingEnv): string {
+  const raw = (env.EMBEDDING_PROVIDER ?? "").trim().toLowerCase().replace(/_/g, "-");
+  return raw === "test" ? TEST_EMBEDDING_MODEL : EMBEDDING_MODEL;
+}
+
 // Picks the one active embedder for this environment. Production (no
 // EMBEDDING_PROVIDER, or "workers-ai") uses the Worker's AI binding; tests set
 // EMBEDDING_PROVIDER=test so no network or Cloudflare login is needed.

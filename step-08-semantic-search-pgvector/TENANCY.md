@@ -108,10 +108,11 @@ email verification or company SSO before relying on invitations for real staff.
    ```
 
 2. **Postgres migrations on every tenant database.** Business schema, forced RLS,
-   `company_settings` and pgvector semantic search tables live in
+   `company_settings`, pgvector semantic search tables and the HNSW index live in
    `postgres/migrations/` (`0001_business_schema.sql`, `0003_rls_policies.sql`,
-   `0004_company_settings.sql`, `0005_semantic_search.sql`). Apply pending files
-   to the shared database and every dedicated database in one run:
+   `0004_company_settings.sql`, `0005_semantic_search.sql`,
+   `0006_semantic_search_hnsw.sql`). Apply pending files to the shared database
+   and every dedicated database in one run:
 
    ```bash
    DATABASE_URL='postgres://owner:...@shared-host/db' \
@@ -145,12 +146,26 @@ email verification or company SSO before relying on invitations for real staff.
    call `pool.end()`, because `pg-cloudflare` can surface a rejected socket
    read (`This socket has been closed.`) as an unhandled rejection.
 
+6. **HNSW index on the shared table.** `idx_policy_passages_embedding_hnsw`
+   covers every company's passages in the shared database, and pgvector applies
+   the `org_id`/RLS filter after scanning index candidates. To keep that safe
+   on a large shared table, `searchPolicyPassages()` sets
+   `hnsw.iterative_scan = strict_order` inside the tenant transaction, so the
+   scan keeps fetching until it has enough of this company's rows, and
+   PostgreSQL still chooses the exact `(org_id, document_id, line)` primary-key
+   scan when a company has only a few passages. Enterprise companies have their
+   own database and therefore their own index. `products.description_embedding`
+   has no HNSW index yet because `find_products`' hybrid full-text OR query
+   cannot use one and company catalogues are small.
+
 ## Cross-tenant test results
 
 Run with `npm test` from `step-08-semantic-search-pgvector/`.
 
-Latest verified run: **18 test files, 114 tests passed** (the 101 existing tests
-plus 13 new embedding, policy-splitting and seed tests in `test/embeddings/`), exit
+Latest verified run: **21 test files, 127 tests passed** (the 101 existing tests
+plus 13 embedding, policy-splitting and seed tests in `test/embeddings/`, 8
+semantic-search isolation, abstention and hybrid-SKU tests in `test/search/`, and 5
+admin-only policy write/authorization/isolation tests in `test/policies/`), exit
 code 0. `npm run typecheck` (`wrangler types && tsc`) also passes.
 
 The new suite uses a shared-tier company and an enterprise-tier company:
@@ -177,5 +192,5 @@ database because a local Hyperdrive has no remote Neon connection. The RLS tests
 therefore exercise the real policies, while the router test proves the enterprise
 binding is selected; in deployment the enterprise binding points at that
 customer's own Neon database. The local database migration run applied
-`0001_business_schema`, `0003_rls_policies`, `0004_company_settings` and
-`0005_semantic_search`.
+`0001_business_schema`, `0003_rls_policies`, `0004_company_settings`,
+`0005_semantic_search` and `0006_semantic_search_hnsw`.

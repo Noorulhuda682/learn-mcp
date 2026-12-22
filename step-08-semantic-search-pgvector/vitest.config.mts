@@ -44,6 +44,10 @@ export default defineConfig({
           // Passages and queries both use the deterministic 1,024-dimension test
           // embedder, so tests need no Workers AI call and stay comparable.
           EMBEDDING_PROVIDER: "test",
+          // Measured with the test embedder: relevant questions score about
+          // 0.35-0.67 and unrelated ones below 0.20. Production uses the
+          // default 0.6, measured with the real bge-m3 model.
+          SEARCH_SIMILARITY_THRESHOLD: "0.3",
           TEST_MIGRATIONS: migrations,
         },
       },

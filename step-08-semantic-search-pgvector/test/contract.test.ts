@@ -11,12 +11,14 @@ describe("tool annotations", () => {
     const byName = Object.fromEntries(body.result.tools.map((t) => [t.name, t]));
 
     expect(Object.keys(byName).sort()).toEqual([
+      "add_policy_document",
       "answer_business_question",
       "compare_designs",
       "create_note",
       "create_order",
       "delete_note",
       "describe_schema",
+      "find_products",
       "get_company_settings",
       "get_note",
       "get_sales_summary",
@@ -26,6 +28,7 @@ describe("tool annotations", () => {
       "list_notes",
       "list_orders",
       "remove_member",
+      "search_sales_policy",
       "update_company_settings",
     ]);
 
@@ -34,6 +37,7 @@ describe("tool annotations", () => {
       "answer_business_question",
       "compare_designs",
       "describe_schema",
+      "find_products",
       "get_company_settings",
       "get_note",
       "get_sales_summary",
@@ -41,6 +45,7 @@ describe("tool annotations", () => {
       "list_my_companies",
       "list_notes",
       "list_orders",
+      "search_sales_policy",
     ]) {
       expect(byName[name].annotations?.readOnlyHint).toBe(true);
       expect(byName[name].annotations?.destructiveHint).toBeUndefined();
@@ -54,6 +59,15 @@ describe("tool annotations", () => {
       expect(byName[name].annotations?.destructiveHint).toBe(false);
       expect(byName[name].annotations?.openWorldHint).toBe(false);
     }
+
+    // add_policy_document writes as an admin. Replacing a document removes its
+    // old passages (destructive), and sending the same document replaces it
+    // with the same result (idempotent).
+    expect(byName.add_policy_document.annotations?.readOnlyHint).toBe(false);
+    expect(byName.add_policy_document.annotations?.destructiveHint).toBe(true);
+    expect(byName.add_policy_document.annotations?.idempotentHint).toBe(true);
+    expect(byName.add_policy_document.annotations?.openWorldHint).toBe(false);
+    expect(byName.add_policy_document.title).toBeTruthy();
     expect(byName.remove_member.annotations?.readOnlyHint).toBe(false);
     expect(byName.remove_member.annotations?.destructiveHint).toBe(true);
     expect(byName.remove_member.annotations?.openWorldHint).toBe(false);

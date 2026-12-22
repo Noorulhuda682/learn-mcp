@@ -60,11 +60,11 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			"id": "00000000000000000000000000000000"
+			"id": "05590c7ec5c643dbbfc67a383837b782"
 		},
 		{
 			"binding": "HYPERDRIVE_ENTERPRISE",
-			"id": "00000000000000000000000000000001"
+			"id": "45ebd6b9600445e6866361bf784e28ab"
 		}
 	]
 }

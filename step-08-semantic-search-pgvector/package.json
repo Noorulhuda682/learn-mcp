@@ -8,6 +8,8 @@
     "typecheck": "wrangler types && tsc",
     "migrate": "node scripts/run-migrations.ts",
     "embed": "node scripts/embed.ts",
+    "eval:retrieval": "node scripts/eval-retrieval.ts",
+    "eval:hybrid": "node scripts/benchmark-hybrid.ts",
     "test": "vitest run"
   },
   "license": "MIT",

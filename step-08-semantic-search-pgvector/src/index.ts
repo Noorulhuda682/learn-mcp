@@ -15,9 +15,9 @@ import { acceptInvitation } from "./company/accept-invitation";
 // handler per /mcp call, and let the runtime close the sockets afterwards.
 // We do not call pool.end(): pg-cloudflare surfaces a rejected socket read as an
 // unhandled rejection when a pool is ended while a connection is still reading.
-function createRequestHandler(db: TenantDatabase): StatelessMcpHandler {
+function createRequestHandler(db: TenantDatabase, env: Env): StatelessMcpHandler {
   const handler: StatelessMcpHandler = createMcpHandler(
-    (ctx) => createServer(handler.notify, tenantFrom(ctx), db),
+    (ctx) => createServer(handler.notify, tenantFrom(ctx), db, env),
     { corsOptions: false, allowedOriginHostnames: "*" },
   );
   return handler;
@@ -53,7 +53,7 @@ function protectedMcp(
   ctx: ExecutionContext,
   db: TenantDatabase,
 ): Promise<Response> {
-  const handler = createRequestHandler(db);
+  const handler = createRequestHandler(db, env);
   const auth = createAuth(env as AuthEnv);
   const origin = (env as AuthEnv).BETTER_AUTH_URL;
   return requireMcpAuth(

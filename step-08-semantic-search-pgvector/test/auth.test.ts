@@ -68,12 +68,14 @@ describe("sign-in required on /mcp", () => {
     expect(response.status).toBe(200);
     const body = (await response.json()) as { result: { tools: { name: string }[] } };
     expect(body.result.tools.map((t) => t.name).sort()).toEqual([
+      "add_policy_document",
       "answer_business_question",
       "compare_designs",
       "create_note",
       "create_order",
       "delete_note",
       "describe_schema",
+      "find_products",
       "get_company_settings",
       "get_note",
       "get_sales_summary",
@@ -83,6 +85,7 @@ describe("sign-in required on /mcp", () => {
       "list_notes",
       "list_orders",
       "remove_member",
+      "search_sales_policy",
       "update_company_settings",
     ]);
   });

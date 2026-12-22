@@ -17,6 +17,9 @@ import { registerCompareDesigns } from "./tools/compare-designs";
 import { registerListOrders } from "./tools/list-orders";
 import { registerGetSalesSummary } from "./tools/get-sales-summary";
 import { registerCreateOrder } from "./tools/create-order";
+import { registerSearchSalesPolicy } from "./tools/search-sales-policy";
+import { registerFindProducts } from "./tools/find-products";
+import { registerAddPolicyDocument, type PolicyToolEnv } from "./tools/add-policy-document";
 import type { Tenant } from "./tenant/tenant";
 import type { TenantDatabase } from "./tenant/router";
 
@@ -29,12 +32,15 @@ import type { TenantDatabase } from "./tenant/router";
 // src/tenant/tenant.ts). No tool reads a company or user ID from its input.
 // `db` is this request's tenant router. Tools call db.withTenant() and never know
 // whether the company is on the shared database or its own dedicated one.
+// `env` supplies the AI binding for semantic search; tests set
+// EMBEDDING_PROVIDER=test so they use the deterministic embedder instead.
 // The tenant is re-checked from D1 before consequential actions, so a removed or
 // demoted member loses access on their next call.
 export function createServer(
   notify: ServerNotifier,
   tenant: Tenant,
   db: TenantDatabase,
+  env: PolicyToolEnv,
 ): McpServer {
   const server = new McpServer({ name: "learn-mcp-step-08", version: "1.0.0" });
   registerListNotes(server, tenant);
@@ -55,5 +61,8 @@ export function createServer(
   registerListOrders(server, tenant, db);
   registerGetSalesSummary(server, tenant, db);
   registerCreateOrder(server, notify, tenant, db);
+  registerSearchSalesPolicy(server, tenant, db, env);
+  registerFindProducts(server, tenant, db, env);
+  registerAddPolicyDocument(server, tenant, db, env);
   return server;
 }

@@ -13,3 +13,7 @@ BETTER_AUTH_SECRET=replace-with-a-32-plus-character-secret
 # origin is listed here (SAML needs no server-side fetch). List only IdP origins you
 # have vetted, such as your customers' Microsoft Entra ID or Okta tenants.
 # SSO_TRUSTED_IDP_ORIGINS=https://login.microsoftonline.com,https://acme.okta.com
+# Optional: minimum cosine similarity (from -1 to 1) a policy passage or product
+# description needs to be returned by search. The default is 0.35; tune it in
+# Stage 7 against measured @cf/baai/bge-m3 scores. Tests set 0.3.
+# SEARCH_SIMILARITY_THRESHOLD=0.35

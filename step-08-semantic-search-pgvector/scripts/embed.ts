@@ -23,78 +23,41 @@
 // and forced RLS accepts only that company's rows.
 
 import { Pool } from "pg";
-import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import {
   EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL,
-  TEST_EMBEDDING_MODEL,
-  EmbeddingError,
   assertSameEmbeddingModel,
   createTestEmbedder,
-  validateEmbeddingVectors,
   type Embedder,
 } from "../src/embeddings/embed.ts";
 import { POLICY_COMPANIES, splitNumberedRules, type SeedCompany } from "../src/embeddings/policies.ts";
 import { seedCompanyContent } from "../src/embeddings/seed.ts";
 import { forTenant } from "../src/tenant/tenant.ts";
 import type { TenantDatabase } from "../src/tenant/router.ts";
+import {
+  PROVIDER_MODELS,
+  createWorkersAiRestEmbedder,
+  errorMessage,
+  isTruthy,
+  loadMergedEnv,
+  providerFromEnv,
+  requireDatabaseUrl,
+  requireWorkersAiCredentials,
+  type Provider,
+  type ScriptEnv,
+} from "./lib/embedding-script.ts";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const STEP_DIR = path.resolve(SCRIPT_DIR, "..");
 const ENV_FILE = path.join(STEP_DIR, ".env.workers-ai");
-const MAX_BATCH_SIZE = 32;
-const PROVIDER_MODELS = {
-  "workers-ai": EMBEDDING_MODEL,
-  test: TEST_EMBEDDING_MODEL,
-} as const;
-
-type Provider = keyof typeof PROVIDER_MODELS;
-
-type MergedEnv = Record<string, string | undefined>;
 
 type CompanyTarget = {
   company: SeedCompany;
   orgId: string;
 };
-
-function parseEnvFile(text: string): Record<string, string> {
-  const values: Record<string, string> = {};
-  for (const [index, rawLine] of text.split(/\r?\n/).entries()) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith("#")) continue;
-    const withoutExport = line.startsWith("export ") ? line.slice(7).trim() : line;
-    const equals = withoutExport.indexOf("=");
-    if (equals <= 0) {
-      throw new Error(
-        `Invalid line ${index + 1} in ${ENV_FILE}: expected KEY=VALUE.`,
-      );
-    }
-    const key = withoutExport.slice(0, equals).trim();
-    let value = withoutExport.slice(equals + 1).trim();
-    if (
-      (value.startsWith('"') && value.endsWith('"')) ||
-      (value.startsWith("'") && value.endsWith("'"))
-    ) {
-      value = value.slice(1, -1);
-    }
-    values[key] = value;
-  }
-  return values;
-}
-
-function loadEnv(): MergedEnv {
-  const fromFile = fs.existsSync(ENV_FILE)
-    ? parseEnvFile(fs.readFileSync(ENV_FILE, "utf8"))
-    : {};
-  const merged: MergedEnv = { ...fromFile };
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined) merged[key] = value;
-  }
-  return merged;
-}
 
 function parseArgs(argv: string[]): { dryRun: boolean; help: boolean } {
   let dryRun = false;
@@ -130,14 +93,7 @@ A real run embeds with ${EMBEDDING_MODEL} (${EMBEDDING_DIMENSIONS} dimensions).
 No token is needed for --dry-run or EMBEDDING_PROVIDER=test.`);
 }
 
-function providerFromEnv(env: MergedEnv): Provider {
-  const raw = (env.EMBEDDING_PROVIDER ?? "workers-ai").trim().toLowerCase().replace(/_/g, "-");
-  if (raw === "" || raw === "workers-ai") return "workers-ai";
-  if (raw === "test") return "test";
-  throw new Error(`Unknown EMBEDDING_PROVIDER "${raw}". Use "workers-ai" (default) or "test".`);
-}
-
-function companyTargets(env: MergedEnv): CompanyTarget[] {
+function companyTargets(env: ScriptEnv): CompanyTarget[] {
   const raw = (env.EMBED_ORG_IDS ?? "").trim();
   const orgIds = raw
     ? raw.split(",").map((value) => value.trim()).filter(Boolean)
@@ -152,10 +108,6 @@ function companyTargets(env: MergedEnv): CompanyTarget[] {
     throw new Error("EMBED_ORG_IDS must list two different companies.");
   }
   return POLICY_COMPANIES.map((company, index) => ({ company, orgId: orgIds[index]! }));
-}
-
-function isTruthy(value: string | undefined): boolean {
-  return ["1", "true", "yes", "on"].includes((value ?? "").trim().toLowerCase());
 }
 
 function printDryRun(targets: CompanyTarget[], provider: Provider): void {
@@ -177,105 +129,6 @@ function printDryRun(targets: CompanyTarget[], provider: Provider): void {
   console.log("Set WORKERS_AI_API_TOKEN and WORKERS_AI_ACCOUNT_ID to run the real embedder, or use EMBEDDING_PROVIDER=test locally.");
 }
 
-function errorMessage(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null;
-}
-
-function cloudflareErrorMessage(body: unknown, fallback: string): string {
-  if (isRecord(body) && Array.isArray(body.errors)) {
-    const messages = body.errors
-      .map((error) => (isRecord(error) && typeof error.message === "string" ? error.message : ""))
-      .filter(Boolean);
-    if (messages.length > 0) return messages.join("; ");
-  }
-  return fallback;
-}
-
-function requireWorkersAiCredentials(env: MergedEnv): { token: string; accountId: string } {
-  const token = (env.WORKERS_AI_API_TOKEN ?? "").trim();
-  const accountId = (env.WORKERS_AI_ACCOUNT_ID ?? "").trim();
-  const missing: string[] = [];
-  if (!token) missing.push("WORKERS_AI_API_TOKEN");
-  if (!accountId) missing.push("WORKERS_AI_ACCOUNT_ID");
-  if (missing.length === 0) return { token, accountId };
-
-  const cloudflareWarning = env.CLOUDFLARE_API_TOKEN
-    ? " CLOUDFLARE_API_TOKEN is deliberately ignored because Wrangler uses it for deploys."
-    : "";
-  throw new Error(
-    `Missing ${missing.join(" and ")} for the real Workers AI embedder. ` +
-      `Put WORKERS_AI_API_TOKEN and WORKERS_AI_ACCOUNT_ID in the git-ignored file ${ENV_FILE} ` +
-      `(or export them in your shell). Never put the Workers AI token in CLOUDFLARE_API_TOKEN.${cloudflareWarning} ` +
-      "For a token-free preview run `npm run embed -- --dry-run`, or use EMBEDDING_PROVIDER=test for the local test embedder.",
-  );
-}
-
-function requireDatabaseUrl(env: MergedEnv): string {
-  const url = (env.DATABASE_URL ?? env.TEST_DATABASE_URL ?? "").trim();
-  if (!url) {
-    throw new Error(
-      "Set DATABASE_URL (or TEST_DATABASE_URL locally) to the tenant database connection string, " +
-        "then run npm run embed again.",
-    );
-  }
-  return url;
-}
-
-function createWorkersAiRestEmbedder(token: string, accountId: string): Embedder {
-  const endpoint = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${EMBEDDING_MODEL}`;
-  return {
-    provider: "workers-ai",
-    model: EMBEDDING_MODEL,
-    async embed(texts: string[]): Promise<number[][]> {
-      if (texts.length === 0) return [];
-      const vectors: number[][] = [];
-      for (let i = 0; i < texts.length; i += MAX_BATCH_SIZE) {
-        const batch = texts.slice(i, i + MAX_BATCH_SIZE);
-        let response: Response;
-        try {
-          response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${token}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ text: batch }),
-          });
-        } catch (err) {
-          throw new EmbeddingError(`Could not reach Workers AI: ${errorMessage(err)}`, {
-            cause: err,
-          });
-        }
-        const raw = await response.text();
-        let body: unknown;
-        try {
-          body = JSON.parse(raw);
-        } catch {
-          throw new EmbeddingError(
-            `Workers AI returned non-JSON (${response.status}): ${raw.slice(0, 200)}`,
-          );
-        }
-        if (!response.ok) {
-          throw new EmbeddingError(
-            `Workers AI request failed (${response.status}): ${cloudflareErrorMessage(body, raw.slice(0, 300))}`,
-          );
-        }
-        const result =
-          isRecord(body) && "result" in body ? body.result : body;
-        const data = isRecord(result) ? result.data : undefined;
-        vectors.push(
-          ...validateEmbeddingVectors(data, batch.length, EMBEDDING_MODEL),
-        );
-      }
-      return vectors;
-    },
-  };
-}
-
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
@@ -283,7 +136,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const env = loadEnv();
+  const env = loadMergedEnv(ENV_FILE);
   const provider = providerFromEnv(env);
   const targets = companyTargets(env);
   const dryRun = args.dryRun || isTruthy(env.EMBED_DRY_RUN);
@@ -296,12 +149,16 @@ async function main(): Promise<void> {
   if (provider === "test") {
     embedder = createTestEmbedder();
   } else {
-    const { token, accountId } = requireWorkersAiCredentials(env);
+    const { token, accountId } = requireWorkersAiCredentials(
+      env,
+      ENV_FILE,
+      "For a token-free preview run `npm run embed -- --dry-run`.",
+    );
     embedder = createWorkersAiRestEmbedder(token, accountId);
   }
   assertSameEmbeddingModel(PROVIDER_MODELS[provider], embedder.model);
 
-  const databaseUrl = requireDatabaseUrl(env);
+  const databaseUrl = requireDatabaseUrl(env, "npm run embed");
   const pool = new Pool({
     connectionString: databaseUrl,
     connectionTimeoutMillis: 10000,

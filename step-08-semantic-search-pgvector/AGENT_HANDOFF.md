@@ -1,11 +1,11 @@
-# Agent Handoff — Step 08 (Stage 4 complete)
+# Agent Handoff — Step 08 (Stage 8 complete; deploy pending)
 
 Date: 2026-12-21 (UTC)
 Working directory: `step-08-semantic-search-pgvector/`
 
 ## Current state
 
-Stages 1–4 are complete: step 07 code copy, retrieval plan, pgvector migration, and AI binding + embedder + seed policies/product descriptions. No retrieval tools (`search_sales_policy`, `find_products`, `add_policy_document`), `evals/retrieval.json` or `eval:retrieval` script have been added yet (Stages 5–7).
+Stages 1–8 are complete in code and notes: step 07 code copy, retrieval plan, pgvector migration, AI binding + embedder + seed policies/product descriptions, read-only search tools (`search_sales_policy`, `find_products`), the admin-only `add_policy_document` write tool with atomic per-tenant replacement, Stage 7 (`evals/retrieval.json`, `npm run eval:retrieval` with committed baseline gates, CI workflow `.github/workflows/step-08-retrieval-eval.yml`, measured hybrid full-text word matching for product codes), and Stage 8 (`EXPLAIN` analysis, `0006_semantic_search_hnsw.sql` HNSW index, index-eligible policy query with iterative scan, products evaluation, storage and Workers AI cost estimates, deployment runbook and Claude/ChatGPT prompt checklist in `NOTES.md`).
 
 - Source copied from: `step-07-multi-tenancy/`
 - `step-07-multi-tenancy/` was not modified.
@@ -25,7 +25,7 @@ Stages 1–4 are complete: step 07 code copy, retrieval plan, pgvector migration
 | Hyperdrive shared (`HYPERDRIVE`) | `00000000000000000000000000000000` | TODO placeholder; create fresh step-08 config with caching disabled |
 | Hyperdrive enterprise (`HYPERDRIVE_ENTERPRISE`) | `00000000000000000000000000000001` | TODO placeholder; create fresh step-08 config with caching disabled |
 | Workers AI binding | `AI` (`"ai": { "binding": "AI" }`) | Configured in `wrangler.jsonc`; generated `Env` has `AI: Ai` |
-| Local test Postgres DB | `learn_mcp_step_08_test` | Created and migrated locally (`0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search`; recorded in `public.schema_migrations`) |
+| Local test Postgres DB | `learn_mcp_step_08_test` | Created and migrated locally (`0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search`, `0006_semantic_search_hnsw`; recorded in `public.schema_migrations`) |
 
 ## Files copied and renames applied
 
@@ -74,16 +74,16 @@ Note: the first `vitest` attempt failed before running tests because of the `202
 
 ## Remaining manual actions before deploy / next stages
 
-1. Create Neon branch `step-08` from step-07's branch and run `npm run migrate` against it (and any enterprise/dedicated database) using owner connection strings from the shell environment only.
+1. Create Neon branch `step-08` from step-07's branch and run `npm run migrate` against it (and any enterprise/dedicated database) using owner connection strings from the shell environment only. This applies `0001`–`0006`, including `0005_semantic_search` and `0006_semantic_search_hnsw`.
 2. Apply D1 migrations from step-08:
    - `npx wrangler d1 migrations apply learn-mcp-step-08-auth --local`
    - `npx wrangler d1 migrations apply learn-mcp-step-08-auth --remote`
-3. Create fresh Hyperdrive configs with caching disabled (`wrangler hyperdrive create learn-mcp-step-08 --caching-disabled`, and the enterprise one if used) and replace the two TODO placeholder IDs in `wrangler.jsonc`.
+3. Create fresh Hyperdrive configs with caching disabled (`npx wrangler hyperdrive create learn-mcp-step-08 --connection-string "$NEON_STEP_08_DATABASE_URL" --caching-disabled`, and the enterprise one if used) and replace the two TODO placeholder IDs in `wrangler.jsonc`.
 4. Set fresh production secrets (do not reuse step-07 values):
    - `npx wrangler secret put BETTER_AUTH_SECRET`
    - `npx wrangler secret put BETTER_AUTH_URL` using the new step-08 Worker URL
 5. Create a Workers AI API token and store it only in a git-ignored file Wrangler does not read as its deploy token, e.g. `.env.workers-ai` with `WORKERS_AI_API_TOKEN=...` and `WORKERS_AI_ACCOUNT_ID=...` (never `CLOUDFLARE_API_TOKEN`); optionally set `EMBED_ORG_IDS=<acme-org-id>,<globex-org-id>` to seed your real Better Auth companies.
-6. Run the measured `npm run embed` with the real `bge-m3` model once the database is ready; preview with `npm run embed -- --dry-run` or seed locally with `EMBEDDING_PROVIDER=test`.
+6. Run the measured `npm run embed` with the real `bge-m3` model once the database is ready; preview with `npm run embed -- --dry-run` or seed locally with `EMBEDDING_PROVIDER=test`. Then run `npm run eval:retrieval` with the real model to tune the threshold and record the measured found-in-top-three, abstentions and threshold in `NOTES.md` (the current `thresholds["workers-ai"] = 0.35` is unmeasured), and optionally `npm run eval:hybrid` to confirm SKU recall with the real embedder.
 7. Do not deploy until explicitly asked.
 
 ## Stage 2 retrieval plan (planning only — no code written yet)
@@ -165,9 +165,60 @@ All tools use Zod 4 `z.object` input/output schemas, structured content plus sho
 - Tests added: `test/embeddings/embed.test.ts` (8), `test/embeddings/policies.test.ts` (3), `test/embeddings/seed.test.ts` (2). Full gate passed: `npm run typecheck` + `npx vitest run` -> **18 test files, 114 tests passed** (101 existing + 13 new). No git commit or push was run.
 - `tsconfig.json`: added `allowImportingTsExtensions: true` so `scripts/embed.ts` can run under Node 26's native TypeScript stripping while importing `.ts` modules; `noEmit` remains true.
 
+## Stage 5: read-only search tools (complete)
+
+- `src/search/retrieval.ts`:
+  - `MAX_SEARCH_RESULTS = 3`; `DEFAULT_SIMILARITY_THRESHOLD = 0.35`, overridable via `SEARCH_SIMILARITY_THRESHOLD` (invalid values warn and fall back). Tests set `"0.3"` in `vitest.config.mts`.
+  - `embedQuery()` embeds the question with the active embedder and reuses `validateEmbeddingVectors()` for the 1,024-number guard.
+  - `searchPolicyPassages()` and `searchProducts()` run inside `db.withTenant(tenant, ...)`, filter explicitly with `org_id = current_setting('app.tenant_id', true)` (in addition to forced RLS), score with `1 - (embedding <=> $1::vector)`, drop rows below the threshold, order best first and `LIMIT 3`.
+- `src/tools/search-sales-policy.ts`: read-only tool `search_sales_policy` (input `query` 3–500 chars; no company/user input); returns `query`, `abstained`, `threshold`, up to 3 matches (`documentId`, `title`, `line`, `content`, `similarity`, `citation`) and a `message` telling the model to cite `<title> (<documentId>) line <line>`. No match clears the threshold -> `abstained: true`, `matches: []`, message that the company's policies do not cover the question and not to guess. `readOnlyHint: true`, `openWorldHint: false`.
+- `src/tools/find-products.ts`: read-only tool `find_products` (input `query` 3–500 chars); searches only products with `description` and `description_embedding`, scoped to the tenant; returns up to 3 products (`productId`, `productName`, `categoryId`, `unitPrice`, `description`, `similarity`, `citation`), catalogue/source guidance, and an explicit empty result when nothing matches. `readOnlyHint: true`, `openWorldHint: false`.
+- `src/server.ts` and `src/index.ts`: `createServer(notify, tenant, db, env)` now receives `env` and registers both tools; tools call `createEmbedder(env)` per invocation (test embedder when `EMBEDDING_PROVIDER=test`, `@cf/baai/bge-m3` in production).
+- Tests added: `test/search/fixtures.ts`, `test/search/policy-search.test.ts` (4), `test/search/product-search.test.ts` (3); `test/contract.test.ts` and `test/auth.test.ts` tool lists updated and read-only annotations checked. Full gate passed: `npm run typecheck` + `npx vitest run` -> **20 test files, 121 tests passed**. No git commit or push was run.
+
+## Stage 6: admin-only `add_policy_document` (complete)
+
+- `src/policies/documents.ts`:
+  - Limits: `MAX_POLICY_DOCUMENT_ID_CHARS = 64` + `POLICY_DOCUMENT_ID_PATTERN`, `MAX_POLICY_TITLE_CHARS = 120`, `MAX_POLICY_DOCUMENT_CHARS = 12_000`, `MAX_POLICY_RULES = 100`, `MAX_POLICY_RULE_CHARS = 1_000`; recoverable `PolicyDocumentError`.
+  - `assertCurrentAdmin()` re-reads the role from D1 (`currentRole`) before embedding and again right before the write, throwing `AdminRequiredError` for non-admins/demoted users.
+  - `preparePolicyDocument()` validates/splits into one passage per numbered rule (stable 1-based lines) and embeds before any transaction; `validateEmbeddingVectors()` enforces 1,024 finite numbers per vector and the expected count.
+  - `replacePolicyDocument()` does `DELETE` of the old document (cascades passages) then `INSERT` of document + passages inside one `db.withTenant()` transaction, using only `current_setting('app.tenant_id', true)`; returns `{ documentId, title, replaced, ruleCount, lines, model }`.
+  - `addPolicyDocument()` runs check → prepare/embed → check → replace.
+- `src/embeddings/embed.ts`: added `expectedEmbeddingModel(env)`; the tool asserts `assertSameEmbeddingModel(expectedEmbeddingModel(env), embedder.model)` before storing passages.
+- `src/tools/add-policy-document.ts`: `add_policy_document` with strict Zod 4 input (`documentId`, `title`, `content`), structured output, 403 fast path for members, D1 role re-check, clear `PolicyDocumentError` recovery message ("Nothing was written; the existing policy documents are unchanged."), `EmbeddingError` logging under `org:<orgId>:add_policy_document`, and annotations `readOnlyHint: false`, `destructiveHint: true`, `idempotentHint: true`, `openWorldHint: false`.
+- `src/server.ts`: registers `add_policy_document`; `createServer` env typed as `PolicyToolEnv` (`EmbeddingEnv & { AUTH_DB?: D1Database }`).
+- Tests updated: `test/contract.test.ts` (tool list + annotations), `test/auth.test.ts` (tool list); new `test/policies/add-policy-document.test.ts` (5 tests: member/demoted admin rejection with no mutation, stale-tenant D1 re-check, oversized/overlong/too-many/malformed/invalid-ID validation, create + atomic replacement with old line removed and failed replacement leaving old version intact and searchable, cross-tenant isolation with same `documentId`). Full gate passed: `npm run typecheck` + `npx vitest run` -> **21 test files, 126 tests passed**. No git commit or push was run.
+
+## Stage 7: retrieval eval, CI gate and hybrid SKU check (complete)
+
+- Eval set `evals/retrieval.json` (version 1): 12 questions, 6 per company (Acme Distributors, Globex Retail) — 5 answerable in user phrasing with expected `documentId` + `line`, 1 off-topic expected `"abstain"`. Committed baseline: `foundInTopThree: 10`, `correctAbstentions: 2`; thresholds: `test: 0.3`, `workers-ai: 0.35` (pending real `bge-m3` tuning).
+- `scripts/eval-retrieval.ts` + `npm run eval:retrieval`:
+  - Loads git-ignored `.env.workers-ai` with shell vars winning; `EMBEDDING_PROVIDER=test` uses the deterministic offline test embedder, default real provider calls Workers AI REST `@cf/baai/bge-m3` with `WORKERS_AI_API_TOKEN` + `WORKERS_AI_ACCOUNT_ID` (never `CLOUDFLARE_API_TOKEN`).
+  - Seeds isolated eval tenants `eval-acme-corp` and `eval-globex-corp` (never real demo companies), runs the same `searchPolicyPassages()` path as `search_sales_policy`, reports per-question results, active model, threshold/source, found-in-top-three `/10` and correct abstentions `/2`, compares with baseline, exits 1 on any drop, and cleans up eval policy rows in `finally`.
+  - Verified with test embedder at threshold 0.3: model `test-deterministic-bge-m3-1024`, relevant scores 0.375–0.554, off-topic tops 0.151 and 0.056, **found in top three 10/10**, **correct abstentions 2/2**, exit 0, 0 eval rows left. Regression check `--threshold 0.99` gave 0/10 recall, 2/2 abstentions, exit code 1. Missing Workers AI credentials fail clearly.
+- Shared helpers in `scripts/lib/embedding-script.ts` (env parsing/merge, provider resolution, Workers AI REST embedder, credential/database URL errors), reused by `scripts/embed.ts`, `scripts/eval-retrieval.ts`, and `scripts/benchmark-hybrid.ts`. Re-verified `npm run embed -- --dry-run` and a test-embedder embed run with isolated org IDs.
+- CI workflow `.github/workflows/step-08-retrieval-eval.yml` (repo had no workflows): triggers on push/PR paths for step-08 and the workflow; starts `pgvector/pgvector:pg17`, Node 26, creates/updates `connector_no_bypassrls` login role, runs `npm run migrate` as Postgres superuser, then `EMBEDDING_PROVIDER=test npm run eval:retrieval` with Workers AI env vars cleared. No network/Cloudflare login; fails on baseline regression. YAML validated locally; the full workflow sequence (role setup, all 4 migrations on a fresh temp DB as superuser, then test-embedder eval as the connector role) passed 10/10 and 2/2 with exit 0, then the temp DB was dropped.
+- Hybrid benchmark: `evals/hybrid-sku.json` (3 products + 3 SKU queries: `SKU-4471-B`, `SKU-2290-K`, `SKU-8815-M`; descriptions omit the codes) and `scripts/benchmark-hybrid.ts` + `npm run eval:hybrid`. Isolated tenant `eval-sku-corp`; vector-only recall **0/3**, hybrid recall **3/3** with test embedder at threshold 0.3 (each exact SKU returned with similarity 0.000 and `wordMatch: true`). Measured benefit, so hybrid was kept.
+- `src/search/retrieval.ts`: `ProductMatch.wordMatch` added; `searchProducts()` returns rows where `similarity >= threshold OR word_match` using `to_tsvector('simple', concat_ws(' ', product_id, product_name, description)) @@ websearch_to_tsquery('simple', query)`, ordered `word_match DESC, similarity DESC, product_id LIMIT 3`, still inside `db.withTenant()` with explicit `org_id = current_setting('app.tenant_id', true)` alongside forced RLS.
+- `src/tools/find-products.ts`: title/description/output schema/message mention product-code/word matching and expose `wordMatch`; citation unchanged.
+- Tests: `test/search/fixtures.ts` gained `seedProductsWithDescriptions()`; `test/search/product-search.test.ts` gained a hybrid SKU test (exact SKU found below similarity threshold, `wordMatch: true`, cross-tenant same-SKU isolation). Full gate after Stage 7: `npm run typecheck` + `npx vitest run` -> **21 test files, 127 tests passed**. No git commit or push was run.
+
+## Stage 8: indexes, cost, deploy and test (code and notes complete; deploy pending)
+
+- Added `postgres/migrations/0006_semantic_search_hnsw.sql`: idempotent HNSW cosine index `idx_policy_passages_embedding_hnsw` on `public.policy_passages (embedding vector_cosine_ops)` with `m = 16, ef_construction = 64`. No HNSW index on `products.description_embedding` because `find_products`'s hybrid `OR` full-text query cannot use it and per-company catalogues are small; rationale recorded in the migration and `NOTES.md`. Applied to local test DB and verified on a fresh temporary database with all five migrations (then dropped).
+- Updated `src/search/retrieval.ts` `searchPolicyPassages()`:
+  - Inner `MATERIALIZED` CTE orders directly by `p.embedding <=> $1::vector` (plus `document_id, line`) with `LIMIT 3`, then applies the similarity threshold and outer ordering; same results as the previous query (verified on sample policy) but eligible for the HNSW index.
+  - Sets `hnsw.iterative_scan = strict_order` per transaction so pgvector's post-filter scan keeps fetching enough of this company's rows in the shared index and preserves exact nearest order; ignored when the planner chooses the exact PK scan.
+- `EXPLAIN (ANALYZE, BUFFERS)` at local size (about 9 passages for the test company): before and after the HNSW migration the default planner uses `Bitmap Index Scan using pk_policy_passages` + `Bitmap Heap Scan` + top-N sort (~0.09 ms), not the vector index; even with seq/bitmap scans disabled it chooses the exact PK index. Temporary-table benchmark: 10,503 rows in one tenant picked HNSW (0.513 ms) vs sequential scan without HNSW (65.451 ms); 10,503 rows across 100 tenants (~105 each) picked exact PK bitmap scan (1.514 ms), not HNSW. HNSW matters once rows examined per query reach the low thousands; shared-index multitenancy caveat and iterative scan documented.
+- Products `EXPLAIN`: hybrid query uses `Bitmap Index Scan using pk_products` + `Bitmap Heap Scan` + sort (~0.102 ms at 283 test products, 107 embedded, 242 orgs), no vector index.
+- Storage estimate (dense synthetic 1,000 passages, local PG 18.6/pgvector 0.8.6): ~14.1 MB per 1,000 with HNSW (heap 216 KB, PK 56 KB, TOAST+index ~5,472 KB, HNSW 8,008 KB; ~14.1 KB/passage), ~5.9 MB/1,000 without HNSW; ~73,000 passages per GB with HNSW, ~170,000 without.
+- Workers AI cost: `@cf/baai/bge-m3` $0.012 per M input tokens / 1,075 neurons per M input tokens (pricing page 2026-12-21; $0.011 per 1,000 Neurons paid, 10,000 free Neurons/day). At 25/100/250/500/1,000 tokens per passage, 1,000 passages cost $0.0003/$0.0012/$0.003/$0.006/$0.012; sample rules average ~20-25 tokens. Real `bge-m3` usage/tokens and threshold tuning remain unmeasured pending credentials.
+- Updated `scripts/run-migrations.ts` header comment for `0006`; `TENANCY.md` operational notes and applied-migrations list updated; `NOTES.md` now has the full Stage 8 section including exact deployment commands (Neon `step-08` branch, migrations, fresh Hyperdrive configs with `--caching-disabled`, D1 local/remote migrations, secrets, real `embed`/eval commands, deploy only when explicitly asked) and the Claude/ChatGPT prompt checklist (cited answer, abstention, semantic `find_products`, same question answered differently by Acme and Globex).
+- Verification: `npm run typecheck` passed; `npx vitest run` -> **21 test files, 127 tests passed**; `EMBEDDING_PROVIDER=test npm run eval:retrieval` -> **10/10 recall, 2/2 abstentions**, exit 0. `README.md` untouched; no git commit or push.
+
 ## Next action
 
-**Stage 5: search tools** — add `search_sales_policy` and `find_products` (tenant-scoped retrieval with citations and abstention threshold) using the same active embedder from `src/embeddings/embed.ts`. Real `npm run migrate` and the measured `npm run embed` on Neon still wait on the `step-08` branch, fresh Hyperdrive IDs, and Workers AI token/account ID (never `CLOUDFLARE_API_TOKEN`). No git commit or push.
+Manual deploy prerequisites still outstanding (documented in `NOTES.md` and below): create Neon branch `step-08`, replace both Hyperdrive placeholders with fresh caching-disabled step-08 config IDs, apply D1 local/remote migrations, set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`, add `.env.workers-ai` with `WORKERS_AI_API_TOKEN` + `WORKERS_AI_ACCOUNT_ID` (never `CLOUDFLARE_API_TOKEN`), run real `npm run embed`, tune/record real `bge-m3` `npm run eval:retrieval` threshold and confirm `npm run eval:hybrid`, then deploy only when explicitly asked. After deploy: run the Claude/ChatGPT checklist as Acme and Globex users, save `claude.png` and `chatgpt.png`, update the live `/mcp` URL at the top of `NOTES.md`, and tag `step-08-done`/push in GitHub Desktop. No git commit or push was run.
 
 ## Security note
 
