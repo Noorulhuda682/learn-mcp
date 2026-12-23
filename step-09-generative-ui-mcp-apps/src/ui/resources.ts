@@ -7,10 +7,14 @@ import type { McpServer } from "@modelcontextprotocol/server";
 // Built by `npm run build:widgets` into dist/widgets/. Wrangler's default module
 // rule imports *.html as text, so the Worker bundles the finished HTML inline.
 import ordersTableHtml from "../../dist/widgets/orders-table.html";
+import orderFormHtml from "../../dist/widgets/order-form.html";
+import salesChartHtml from "../../dist/widgets/sales-chart.html";
 import smokeTestHtml from "../../dist/widgets/smoke-test.html";
 
 // Stable ui:// addresses that tools reference in _meta.ui.resourceUri.
 export const ORDERS_TABLE_URI = "ui://widgets/orders-table.html" as const;
+export const SALES_CHART_URI = "ui://widgets/sales-chart.html" as const;
+export const ORDER_FORM_URI = "ui://widgets/order-form.html" as const;
 
 // Strict deny-by-default CSP for every widget: the Vite bundles inline their JS
 // and CSS, so no external origins are needed for connections, resources, frames
@@ -46,6 +50,20 @@ export const WIDGETS = {
       "Read-only table of the signed-in company's orders, rendered from list_orders results.",
     uri: ORDERS_TABLE_URI,
     html: ordersTableHtml,
+  },
+  salesChart: {
+    name: "Stockroom sales chart",
+    description:
+      "Accessible bar chart and breakdown table of the signed-in company's aggregated sales, rendered from get_sales_summary results.",
+    uri: SALES_CHART_URI,
+    html: salesChartHtml,
+  },
+  orderForm: {
+    name: "Stockroom order form",
+    description:
+      "Order-entry form that calls create_order through the MCP host and shows submitting, success and error states.",
+    uri: ORDER_FORM_URI,
+    html: orderFormHtml,
   },
 } satisfies Record<string, Widget>;
 

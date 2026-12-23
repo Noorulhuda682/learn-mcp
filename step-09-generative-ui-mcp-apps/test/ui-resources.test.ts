@@ -54,6 +54,51 @@ describe("MCP App UI resources", () => {
     expect(html).toMatch(/<script type="module"[^>]*>[\s\S]+<\/script>/);
     expect(html).toMatch(/<style[^>]*>[\s\S]+<\/style>/);
     expect(html).toContain("orders-table");
+    expect(html).not.toContain("window.openai");
+  });
+
+  it("builds the SalesChart widget as one self-contained HTML bundle", () => {
+    const html = WIDGETS.salesChart.html;
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("<title>Stockroom sales chart</title>");
+
+    // Every script and stylesheet is inline: no tags point at separate files.
+    expect(html).not.toMatch(/<script\b[^>]*\bsrc\s*=/i);
+    expect(html).not.toMatch(/<link\b[^>]*\bhref\s*=/i);
+
+    // The inline code does not import or load external assets.
+    expect(html).not.toMatch(/url\(\s*["']?https?:/i);
+    expect(html).not.toMatch(/\bfrom\s*["']https?:/i);
+    expect(html).not.toMatch(/\bimport\s*\(\s*["']https?:/i);
+
+    // React and the SalesChart styles are bundled inline.
+    expect(html).toMatch(/<script type="module"[^>]*>[\s\S]+<\/script>/);
+    expect(html).toMatch(/<style[^>]*>[\s\S]+<\/style>/);
+    expect(html).toContain("sales-widget");
+    expect(html).not.toContain("window.openai");
+  });
+
+  it("builds the OrderForm widget as one self-contained HTML bundle that calls create_order", () => {
+    const html = WIDGETS.orderForm.html;
+    expect(html).toContain("<!doctype html>");
+    expect(html).toContain("<title>Stockroom order form</title>");
+
+    // Every script and stylesheet is inline: no tags point at separate files.
+    expect(html).not.toMatch(/<script\b[^>]*\bsrc\s*=/i);
+    expect(html).not.toMatch(/<link\b[^>]*\bhref\s*=/i);
+
+    // The inline code does not import or load external assets.
+    expect(html).not.toMatch(/url\(\s*["']?https?:/i);
+    expect(html).not.toMatch(/\bfrom\s*["']https?:/i);
+    expect(html).not.toMatch(/\bimport\s*\(\s*["']https?:/i);
+
+    // React, the form styles and the create_order tool call are bundled inline.
+    expect(html).toMatch(/<script type="module"[^>]*>[\s\S]+<\/script>/);
+    expect(html).toMatch(/<style[^>]*>[\s\S]+<\/style>/);
+    expect(html).toContain("order-widget");
+    expect(html).toContain("create_order");
+    expect(html).toContain("callServerTool");
+    expect(html).not.toContain("window.openai");
   });
 
   it("lists the widget as a ui:// resource with the MCP Apps MIME type and CSP", async () => {

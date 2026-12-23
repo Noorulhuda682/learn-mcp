@@ -1,4 +1,4 @@
-# Agent Handoff — Step 09 (Stages 1–3 complete)
+# Agent Handoff — Step 09 (Stages 1–4 complete)
 
 Date: 2026-12-23 (UTC)
 Working directory: `step-09-generative-ui-mcp-apps/`
@@ -8,8 +8,58 @@ Working directory: `step-09-generative-ui-mcp-apps/`
 - Copied `step-08-semantic-search-pgvector/` into `step-09-generative-ui-mcp-apps/` following `AGENTS.md`, "Copying a step" (103 source/config files). Left `step-08-semantic-search-pgvector/`, `AGENTS.md`, root `README.md` and `step-09-generative-ui-mcp-apps/README.md` untouched.
 - **Stage 2 complete:** React widget build pipeline (Vite + `vite-plugin-singlefile`), shared theme/safe-area helpers, smoke-test widget and `ui://` resource registration helper.
 - **Stage 3 complete:** OrdersTable React widget and `list_orders` tool linked through standard MCP Apps metadata, with tenant-scoped queries, concise text + structured output, and tests for tenant isolation, pagination, widget states/XSS escaping, bundle self-containment and resource linkage.
-- Still to build in later stages: SalesChart (`get_sales_summary`) widget, OrderForm (`create_order` callback) widget, model-selection tuning and cross-client testing.
+- **Stage 4 complete:** SalesChart React widget linked to `get_sales_summary` and OrderForm React widget linked to `create_order`, with live membership/role re-checks, tenant isolation, XSS/state tests and bundle checks.
+- Still to do in later stages: model-selection tuning (tool descriptions/evals) and cross-client testing in Claude and ChatGPT.
 - No git commit, tag or push was run. No deploy was run and no Cloudflare/Neon resources were created.
+
+## Stage 4 decisions (2026-12-23 UTC)
+
+### SalesChart widget and `get_sales_summary`
+
+- `widgets/sales-chart.html` + `widgets/sales-chart/` (`data.ts`, `SalesChartView.tsx`, `main.tsx`, `sales-chart.css`):
+  - `main.tsx` uses only standard `@modelcontextprotocol/ext-apps/react` `useApp` (with `onAppCreated` registering `toolresult`/`toolcancelled` before connect), `useHostStyles` and the shared `useSafeAreaInsets`; no `window.openai` or client-specific APIs.
+  - `data.ts` defensively parses `{ summary: [{ key, total }], group }` from `structuredContent` and turns MCP error results into `error` messages; accepts only decimal strings for totals.
+  - `SalesChartView.tsx` renders loading, empty, error and populated states: an accessible inline SVG bar chart (`role="img"`, title/desc, bar `<title>` tooltips) plus a breakdown table. All untrusted keys, totals and error text render only as React text children (no `innerHTML`/`dangerouslySetInnerHTML`).
+  - CSS uses host variables with light/dark fallbacks, horizontal scroll and safe-area padding via the shared `.widget-shell`.
+- Rewrote `src/tools/get-sales-summary.ts`:
+  - Registered with standard `registerAppTool` and `_meta.ui.resourceUri = SALES_CHART_URI` (`ui://widgets/sales-chart.html`).
+  - Zod 4 `z.object` input/output schemas passed directly, `annotations: { readOnlyHint: true, openWorldHint: false }`; description guides the model to use it for totals/trends/breakdowns and `list_orders` for individual orders.
+  - Fixed the month query alias to `AS key` and made every total `COALESCE(SUM(...)::text, '0')`; kept `summary` totals as decimal strings.
+  - Queries run inside `db.withTenant()` with explicit `org_id = current_setting('app.tenant_id', true)` filters plus RLS; company comes only from the verified tenant.
+  - Returns the existing concise text summary/empty message plus `structuredContent: { summary, group }`.
+
+### OrderForm widget and `create_order`
+
+- `widgets/order-form.html` + `widgets/order-form/` (`data.ts`, `OrderFormView.tsx`, `main.tsx`, `order-form.css`):
+  - `main.tsx` uses standard `useApp`, `useHostStyles` and shared `useSafeAreaInsets`; listens for `toolinput` (prefill from model arguments), `toolresult` and `toolcancelled`, and calls `create_order` back through the standard `app.callServerTool()` API.
+  - `data.ts` keeps parsing, form validation, prefilling and submit logic DOM-free: validates customer/product IDs, 1–10 unique items, integer quantities ≥ 1 and optional real `YYYY-MM-DD` dates; builds only `create_order` arguments (never org/user fields); turns host/tool errors and malformed `structuredContent` into recoverable error messages.
+  - `OrderFormView.tsx` renders loading, idle form, submitting, error and success states; all untrusted values/messages render only as React text.
+  - CSS uses host variables with light/dark fallbacks and safe-area padding.
+- Rewrote `src/tools/create-order.ts`:
+  - Registered with standard `registerAppTool` and `_meta.ui.resourceUri = ORDER_FORM_URI` (`ui://widgets/order-form.html`); `annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false }`.
+  - Zod 4 `z.object` schemas with trimmed/max-50 IDs, 1–10 product IDs, matching quantities array, integer quantities ≥ 1, unique product IDs and optional ISO `orderDate`; `@modelcontextprotocol/server`'s `ServerNotifier` typing for `notify`.
+  - **Live authority re-check:** accepts `env: CreateOrderToolEnv` (`AUTH_DB?: D1Database`) wired from `createServer`'s env, and calls `currentRole(env.AUTH_DB, tenant.userId, tenant.orgId)` right before the write. Missing membership returns `403 Forbidden` (removed), demoted/non-admin roles return `403 Forbidden` (admins only), and missing auth DB returns a recoverable tool error. No write happens when refused.
+  - Customer/product lookups and inserts remain inside one `db.withTenant()` transaction with explicit `current_setting('app.tenant_id', true)` checks, preserved error strings, `unitPrice` strings and `notify.resourcesChanged()` after commit.
+
+### Resources and tests
+
+- `src/ui/resources.ts`: added `SALES_CHART_URI` and `ORDER_FORM_URI` exports and `WIDGETS.salesChart` / `WIDGETS.orderForm` entries serving `RESOURCE_MIME_TYPE` and strict `DENY_ALL_CSP`; `src/server.ts` passes `env` to `registerCreateOrder`.
+- `src/tools/list-orders.ts`: description tweaked to contrast with `get_sales_summary`.
+- `test/sales-chart.test.ts` (5 tests): `get_sales_summary`→SalesChart linkage/annotations; resource list/read MIME + CSP + exact HTML; cross-tenant isolation for month/product/customer summaries and empty state; defensive parsing/error classification; loading/empty/error/populated rendering and XSS escaping.
+- `test/order-form.test.ts` (8 tests): `create_order`→OrderForm linkage/annotations; resource list/read MIME + CSP + exact HTML; cross-tenant order creation/refusal with no leaks; live role/membership re-checks (plain member refused, demoted admin refused with no order, removed member gets HTTP 403); `callServerTool` argument tests, tool/malformed/transport error handling and form validation; loading/idle/submitting/error/success rendering and XSS escaping.
+- `test/ui-resources.test.ts`: added self-contained bundle checks for `sales-chart.html` and `order-form.html` (inline JS/CSS, no external assets, no `window.openai`).
+
+### Stage 4 verification
+
+Run from `step-09-generative-ui-mcp-apps/` on 2026-12-23 (UTC):
+
+```sh
+npm run build:widgets && npm run typecheck && npm test
+```
+
+- `npm run build:widgets`: passed — `dist/widgets/order-form.html` (~468 KB), `orders-table.html` (~458 KB), `sales-chart.html` (~459 KB), `smoke-test.html` (~452 KB), all self-contained.
+- `npm run typecheck`: passed — `wrangler types`, root `tsc` and widget `tsc`.
+- `npm test`: **25 test files, 153 tests passed** (138 after Stage 3 + 5 SalesChart + 8 OrderForm + 2 bundle checks added; note OrdersTable bundle test remains one test).
 
 ## Stage 3 decisions (2026-12-23 UTC)
 

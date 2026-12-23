@@ -124,9 +124,11 @@ export function registerListOrders(server: McpServer, tenant: Tenant, db: Tenant
       title: "List orders",
       description:
         "List this company's orders with filters (date range, customer, product) and cursor pagination. " +
-        "Use this when the user asks to see orders, order history or an orders table. " +
+        "Use this when the user asks to see individual orders, order history or an orders table. " +
         "Renders the OrdersTable widget in clients that support MCP Apps and returns a concise text " +
-        "summary plus structured data for text-only clients. Results come only from the signed-in user's company.",
+        "summary plus structured data for text-only clients. Use get_sales_summary instead for " +
+        "totals, trends or breakdowns by month, product or customer. Results come only from the " +
+        "signed-in user's company.",
       inputSchema: ListOrdersInput,
       outputSchema: ListOrdersOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },

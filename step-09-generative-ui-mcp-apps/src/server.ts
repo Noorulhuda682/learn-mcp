@@ -62,7 +62,7 @@ export function createServer(
   registerCompareDesigns(server, tenant);
   registerListOrders(server, tenant, db);
   registerGetSalesSummary(server, tenant, db);
-  registerCreateOrder(server, notify, tenant, db);
+  registerCreateOrder(server, notify, tenant, db, env);
   registerSearchSalesPolicy(server, tenant, db, env);
   registerFindProducts(server, tenant, db, env);
   registerAddPolicyDocument(server, tenant, db, env);
