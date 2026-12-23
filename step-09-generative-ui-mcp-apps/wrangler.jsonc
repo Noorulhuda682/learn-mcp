@@ -10,6 +10,10 @@
 	"alias": {
 		"zod/v4": "zod"
 	},
+	// Widgets build to dist/widgets/*.html and src/ui/resources.ts imports them
+	// as text modules. Wrangler's default module rule already treats **/*.html
+	// as Text, so no `rules` entry is needed; build the widgets before dev/deploy
+	// (npm run build:widgets, which npm run deploy runs first).
 	// Pins the runtime behaviour to this date (UTC). Node.js compatibility
 	// is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
 	// The pinned toolchain (wrangler 4.177.0 / workerd 1.20261217.1) supports

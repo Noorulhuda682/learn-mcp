@@ -10,6 +10,7 @@ import { registerUpdateCompanySettings } from "./tools/update-company-settings";
 import { registerInviteMember } from "./tools/invite-member";
 import { registerRemoveMember } from "./tools/remove-member";
 import { registerNoteResource } from "./resources/note-resource";
+import { registerUiResources } from "./ui/resources";
 import { registerSummarizeNotes } from "./prompts/summarize-notes";
 import { registerDescribeSchema } from "./tools/describe-schema";
 import { registerAnswerBusinessQuestion } from "./tools/answer-business-question";
@@ -54,6 +55,7 @@ export function createServer(
   registerInviteMember(server, tenant);
   registerRemoveMember(server, tenant);
   registerNoteResource(server, tenant);
+  registerUiResources(server);
   registerSummarizeNotes(server);
   registerDescribeSchema(server, tenant, db);
   registerAnswerBusinessQuestion(server, tenant);

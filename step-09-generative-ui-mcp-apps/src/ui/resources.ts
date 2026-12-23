@@ -1,0 +1,73 @@
+import type { McpUiResourceMeta } from "@modelcontextprotocol/ext-apps";
+import {
+  registerAppResource,
+  RESOURCE_MIME_TYPE,
+} from "@modelcontextprotocol/ext-apps/server";
+import type { McpServer } from "@modelcontextprotocol/server";
+// Built by `npm run build:widgets` into dist/widgets/. Wrangler's default module
+// rule imports *.html as text, so the Worker bundles the finished HTML inline.
+import smokeTestHtml from "../../dist/widgets/smoke-test.html";
+
+// Strict deny-by-default CSP for every widget: the Vite bundles inline their JS
+// and CSS, so no external origins are needed for connections, resources, frames
+// or base URIs. An empty list allows none.
+export const DENY_ALL_CSP: NonNullable<McpUiResourceMeta["csp"]> = {
+  connectDomains: [],
+  resourceDomains: [],
+  frameDomains: [],
+  baseUriDomains: [],
+};
+
+export type Widget = {
+  /** Human-readable resource name shown in resources/list. */
+  name: string;
+  description: string;
+  /** Stable ui:// address that tools reference in _meta.ui.resourceUri. */
+  uri: `ui://widgets/${string}`;
+  /** Self-contained HTML produced by the widget build. */
+  html: string;
+};
+
+// Every widget built by `npm run build:widgets` (dist/widgets/<name>.html).
+export const WIDGETS = {
+  smokeTest: {
+    name: "Stockroom smoke test",
+    description: "Minimal widget proving the MCP Apps build and resource pipeline.",
+    uri: "ui://widgets/smoke-test.html",
+    html: smokeTestHtml,
+  },
+} satisfies Record<string, Widget>;
+
+// Registers one bundled widget as a ui:// MCP App resource. registerAppResource
+// sets the standard MCP Apps MIME type ("text/html;profile=mcp-app"), and the
+// CSP metadata appears both in resources/list and on each resources/read item.
+export function registerWidgetResource(server: McpServer, widget: Widget): void {
+  const ui: McpUiResourceMeta = { csp: DENY_ALL_CSP };
+  registerAppResource(
+    server,
+    widget.name,
+    widget.uri,
+    {
+      description: widget.description,
+      _meta: { ui },
+    },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: RESOURCE_MIME_TYPE,
+          text: widget.html,
+          _meta: { ui },
+        },
+      ],
+    }),
+  );
+}
+
+// Registers every ui:// widget. Widgets contain no company data, so the same
+// resource is served to every authenticated caller.
+export function registerUiResources(server: McpServer): void {
+  for (const widget of Object.values(WIDGETS)) {
+    registerWidgetResource(server, widget);
+  }
+}
