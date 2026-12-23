@@ -1,0 +1,43 @@
+-- 0009_3nf_documentation.sql: Document 3NF compliance and verify no transitive dependencies.
+--
+-- Schema after migrations 0006–0008:
+--   public.order_items (org_id, order_id, product_id, quantity, unit_price)
+--   public.products      (org_id, product_id, product_name, category_id, unit_price)
+--   public.orders        (org_id, order_id, order_date, customer_id)
+--   public.customers     (org_id, customer_id, customer_name, customer_email, customer_city)
+--   public.categories    (org_id, category_id, category_name)
+--
+-- 3NF Check:
+--   • customers:   non‑key cols (name, email, city) depend on PK (org_id, customer_id) → ✅
+--   • categories:  non‑key col (name) depends on PK (org_id, category_id) → ✅
+--   • products:    non‑key cols (name, category) depend on PK (org_id, product_id) → ✅
+--              unit_price also depends on PK → ✅
+--   • orders:      non‑key col (order_date) depends on PK (org_id, order_id) → ✅
+--              customer_id is a FK to customers — not a transitive dep, it's a direct
+--              reference to the entity the order belongs to → ✅
+--   • order_items: non‑key cols (quantity, unit_price) depend on PK
+--                 (org_id, order_id, product_id) → ✅
+--
+-- Conclusion: All five tables are in Third Normal Form (3NF).
+-- No transitive dependencies exist. The org‑id scoping in every PK/FK
+-- further ensures data isolation between companies.
+--
+-- Pattern for unit_price:
+--   • products.unit_price  = current list price (may change over time)
+--   • order_items.unit_price = price at the moment of sale (audit trail)
+--   This deliberate copy allows historical queries without retroactively
+--   altering past revenue — a conscious denormalization trade‑off for
+--   query simplicity and historical accuracy.
+--
+-- Verification query (example):
+--   SELECT o.order_id,
+--          c.customer_name,
+--          p.product_name,
+--          ol.quantity,
+--          ol.unit_price
+--   FROM public.orders o
+--   JOIN public.customers c ON o.customer_id = c.customer_id
+--   JOIN public.order_items ol ON o.order_id = ol.order_id
+--   JOIN public.products p ON ol.product_id = p.product_id
+--   WHERE o.org_id = 'acme-corp'
+--   LIMIT 5;
