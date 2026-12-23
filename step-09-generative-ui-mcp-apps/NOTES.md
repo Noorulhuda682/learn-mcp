@@ -6,30 +6,47 @@ Planned /mcp URL: https://learn-mcp-step-09.noorulhuda682.workers.dev/mcp
 
 Copied from `step-08-semantic-search-pgvector/` on 2026-12-23 (UTC).
 
-Stage 2 complete: React widget build pipeline (Vite + `vite-plugin-singlefile`) and the `ui://` resource registration helper are in place, with a minimal smoke-test widget. The full SalesChart/OrderForm widgets, tool-to-widget linkage and widget messaging are still to build in later stages.
+- Stage 2 complete: React widget build pipeline (Vite + `vite-plugin-singlefile`) and `ui://` resource registration helper.
+- Stage 3 complete: OrdersTable React widget linked to tenant-scoped `list_orders`.
+- Still to build in later stages: SalesChart for `get_sales_summary`, OrderForm that calls `create_order` through the host, model-selection tuning and cross-client testing.
 
-## Stage 2 decisions
+## Stage 3 decisions
 
-- Added runtime deps `@modelcontextprotocol/ext-apps@2.2.0`, `react@19.3.1`, `react-dom@19.3.1`; dev deps `vite@8.4.5`, `@vitejs/plugin-react@6.4.0`, `vite-plugin-singlefile@2.3.4`, `@types/react@19.3.4`, `@types/react-dom@19.3.0`. Peer check passed against `@modelcontextprotocol/server@2.4.0`, `@modelcontextprotocol/client@2.4.0`, `@modelcontextprotocol/core@2.4.0`, `zod@4.6.7` and React 19.
-- Widget code uses only standard `@modelcontextprotocol/ext-apps` v2 APIs and React hooks; no client-specific APIs (`window.openai`).
-- Widget sources live in `widgets/`:
-  - `shared/theme.ts`: host safe-area insets → `--mcp-safe-area-*` CSS variables, with initial context and `hostcontextchanged` updates.
-  - `shared/base.css`: host CSS token fallbacks, transparent background and safe-area padding.
-  - `smoke-test.html` + `smoke-test/main.tsx`: minimal React widget using `useApp`, `useHostStyles` and `useSafeAreaInsets`.
-- `vite.config.ts` + `scripts/build-widgets.ts` build each `widgets/<name>.html` in its own Vite run into `dist/widgets/<name>.html`. One run per widget because `vite-plugin-singlefile` inlines one HTML entry; the script cleans `dist/widgets` first and fails on non-HTML sidecar files. Current output: `dist/widgets/smoke-test.html` (~462 KB, inline JS/CSS, no external assets).
-- `package.json`: `build:widgets` builds the bundles; `deploy` runs `npm run build:widgets` before `wrangler deploy`; `predev`/`pretest` build widgets; `typecheck` runs root `tsc` and `tsc -p widgets/tsconfig.json`.
-- `src/ui/resources.ts` registers bundled HTML with standard `registerAppResource` and `RESOURCE_MIME_TYPE` (`text/html;profile=mcp-app`), plus strict deny-by-default CSP (`connectDomains`, `resourceDomains`, `frameDomains`, `baseUriDomains` all `[]`) in both listing metadata and read content. `src/server.ts` calls `registerUiResources(server)`.
-- Worker imports built HTML as a text module from `dist/widgets/`; Wrangler and `@cloudflare/vitest-plugin` have a default `**/*.html` Text rule, so no custom `rules` entry is needed (`src/types/html.d.ts` declares the import for TypeScript).
-- `test/ui-resources.test.ts` (3 tests) checks the self-contained smoke-test bundle and the `ui://` listing/read MIME type, HTML content and CSP metadata.
+- Added `widgets/orders-table.html` plus `widgets/orders-table/`:
+  - `main.tsx` uses standard `@modelcontextprotocol/ext-apps/react` `useApp` with `onAppCreated` listeners for `toolresult`/`toolcancelled`, `useHostStyles`, and shared `useSafeAreaInsets`; no `window.openai` or client-specific APIs.
+  - `data.ts` parses `structuredContent` and MCP error results into loading/error/ready view states.
+  - `OrdersTableView.tsx` handles loading, empty, error and populated table states with accessible table markup. All order/customer fields render only as React text (no `innerHTML`/`dangerouslySetInnerHTML`).
+  - `orders-table.css` uses host CSS variables with light/dark fallbacks, horizontal scrolling and safe-area padding through `.widget-shell`.
+- Rewrote `src/tools/list-orders.ts` as a linked standard MCP App tool:
+  - Registered with `registerAppTool` and `_meta.ui.resourceUri = ORDERS_TABLE_URI` (`ui://widgets/orders-table.html`).
+  - Zod 4 `z.object` input/output schemas, read-only/non-open-world annotations, default limit 20 (max 50), date/customer/product filters and cursor pagination with an opaque base64 offset cursor. Invalid cursors return a recoverable tool error.
+  - Always scoped to the verified tenant via `db.withTenant()` plus explicit `org_id = current_setting('app.tenant_id', true)` and RLS/org joins. No org/user IDs in inputs.
+  - Uses real `orders`, `order_items`, `customers`, `products` columns; product filter uses `EXISTS` so totals/items stay complete; arrays returned via ordered `ARRAY_AGG`.
+  - Always returns a concise text summary plus matching `structuredContent` (`orders`, `count`, optional `nextCursor`, `hasMore`) for text-only clients.
+- Added `ordersTable` to `WIDGETS` in `src/ui/resources.ts` using `ORDERS_TABLE_URI`, `RESOURCE_MIME_TYPE` and strict `DENY_ALL_CSP`.
+- Root `tsconfig.json` now sets `"jsx": "react-jsx"` so tests can import the `.tsx` view with `react-dom/server`; widget typecheck remains `tsc -p widgets/tsconfig.json`.
+
+## Stage 2 decisions (already in place)
+
+- Added runtime deps `@modelcontextprotocol/ext-apps@2.2.0`, `react@19.3.1`, `react-dom@19.3.1`; dev deps `vite@8.4.5`, `@vitejs/plugin-react@6.4.0`, `vite-plugin-singlefile@2.3.4`, `@types/react@19.3.4`, `@types/react-dom@19.3.0`. Peer compatibility confirmed; 0 vulnerabilities.
+- `vite.config.ts` + `scripts/build-widgets.ts` build each `widgets/<name>.html` in its own Vite run into `dist/widgets/<name>.html`, ensuring single self-contained HTML bundles. `build:widgets` script; `deploy` runs it first; `predev`/`pretest` build widgets; `typecheck` includes widget `tsc`.
+- Widgets import built HTML as text modules via Wrangler/vitest default `**/*.html` Text rule; `src/types/html.d.ts` supplies types. `wrangler.jsonc` documents this; no custom rules needed.
+- Shared helpers: `widgets/shared/theme.ts` (safe-area CSS vars from standard host context and partial `hostcontextchanged`) and `widgets/shared/base.css` (transparent background, host token fallbacks, safe-area padding). Smoke-test widget remains available at `ui://widgets/smoke-test.html`.
+
+## Tests
+
+- `test/orders-table.test.ts` (7 tests): tool-to-widget `_meta.ui.resourceUri` linkage; resource list/read MIME type, CSP and exact HTML; cross-tenant `list_orders` isolation + text/structured payloads; cursor pagination and invalid cursor; loading/empty/error/populated rendering via `renderToStaticMarkup`; XSS escaping of untrusted names/products; result classification and malformed-data handling.
+- `test/ui-resources.test.ts`: added self-contained bundle check for `orders-table.html`.
+- Earlier tests from step 8 plus Stage 2 smoke tests remain passing.
 
 ## Verification
 
 Run from `step-09-generative-ui-mcp-apps/` on 2026-12-23 (UTC):
 
-- `npm run build:widgets`: passed (`Built dist/widgets/smoke-test.html`).
-- `npm run typecheck`: passed (`wrangler types`, `tsc`, `tsc -p widgets/tsconfig.json`).
-- `npm test`: **22 test files, 130 tests passed** (127 previous + 3 new).
-- Earlier copy/setup verification: `npm install` passed with 0 vulnerabilities; local Postgres test database `learn_mcp_step_09_test` created and migrated with `0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search` and `0006_semantic_search_hnsw`.
+- `npm run build:widgets`: passed — `dist/widgets/orders-table.html` (~469 KB) and `dist/widgets/smoke-test.html` (~463 KB).
+- `npm run typecheck`: passed — Wrangler types, root `tsc`, widget `tsc`.
+- `npm test`: **23 test files, 138 tests passed** (127 from step 8 + 3 Stage 2 + 8 Stage 3).
+- Earlier setup: `npm install` passed with 0 vulnerabilities; local Postgres test DB `learn_mcp_step_09_test` created and migrated with `0001_business_schema`, `0003_rls_policies`, `0004_company_settings`, `0005_semantic_search` and `0006_semantic_search_hnsw`.
 
 ## Manual Cloudflare and Neon setup still required
 

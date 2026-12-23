@@ -6,7 +6,11 @@ import {
 import type { McpServer } from "@modelcontextprotocol/server";
 // Built by `npm run build:widgets` into dist/widgets/. Wrangler's default module
 // rule imports *.html as text, so the Worker bundles the finished HTML inline.
+import ordersTableHtml from "../../dist/widgets/orders-table.html";
 import smokeTestHtml from "../../dist/widgets/smoke-test.html";
+
+// Stable ui:// addresses that tools reference in _meta.ui.resourceUri.
+export const ORDERS_TABLE_URI = "ui://widgets/orders-table.html" as const;
 
 // Strict deny-by-default CSP for every widget: the Vite bundles inline their JS
 // and CSS, so no external origins are needed for connections, resources, frames
@@ -35,6 +39,13 @@ export const WIDGETS = {
     description: "Minimal widget proving the MCP Apps build and resource pipeline.",
     uri: "ui://widgets/smoke-test.html",
     html: smokeTestHtml,
+  },
+  ordersTable: {
+    name: "Stockroom orders table",
+    description:
+      "Read-only table of the signed-in company's orders, rendered from list_orders results.",
+    uri: ORDERS_TABLE_URI,
+    html: ordersTableHtml,
   },
 } satisfies Record<string, Widget>;
 
