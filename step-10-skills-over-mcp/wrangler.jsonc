@@ -1,0 +1,72 @@
+{
+  // Wrangler config for this step. Each step deploys as its own Worker,
+  // so this name must stay unique (see AGENTS.md, "Copying a step").
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "learn-mcp-step-10",
+  "main": "src/index.ts",
+  // Better Auth imports "zod" and the MCP SDK imports "zod/v4". Bundled as two
+  // copies, Zod's lazy schemas fail at startup ("ZodLazy is not a constructor").
+  // This alias makes both imports use one copy. See the step README.
+  "alias": {
+    "zod/v4": "zod",
+  },
+  // Widgets build to dist/widgets/*.html and src/ui/resources.ts imports them
+  // as text modules. Wrangler's default module rule already treats **/*.html
+  // as Text, so no `rules` entry is needed; build the widgets before dev/deploy
+  // (npm run build:widgets, which npm run deploy runs first).
+  // Pins the runtime behaviour to this date (UTC). Node.js compatibility
+  // is on by default for dates from 2026-08-04, so no nodejs_compat flag is set.
+  // The pinned toolchain (wrangler 4.177.0 / workerd 1.20261217.1) supports
+  // compatibility dates through 2026-12-31.
+  "compatibility_date": "2026-12-24",
+  // The notes namespace. Each step has its own namespace so no step shares
+  // notes with another.
+  "kv_namespaces": [
+    {
+      "binding": "learn_mcp_step_10_notes",
+      "id": "1b94f26fe9874efc92c3c38936c128d4",
+    },
+  ],
+  // The auth database (Better Auth users, sessions, clients and organizations).
+  // D1 holds auth data only; business data goes to Neon from step 5.
+  // Apply migrations/ with Wrangler before deploying:
+  //   npx wrangler d1 migrations apply learn-mcp-step-10-auth --local
+  //   npx wrangler d1 migrations apply learn-mcp-step-10-auth --remote
+  "d1_databases": [
+    {
+      "binding": "AUTH_DB",
+      "database_name": "learn-mcp-step-10-auth",
+      "database_id": "90e0b0d2-4509-4985-a157-a7c97d74e0ad",
+    },
+  ],
+  // Workers AI binding. The server embeds policy passages, product descriptions
+  // and search questions with @cf/baai/bge-m3 (1,024 dimensions). Tests use a
+  // deterministic test embedder instead and keep remote bindings off.
+  "ai": {
+    "binding": "AI",
+  },
+  // Hyperdrive configs. The Worker reaches Neon only through Hyperdrive and
+  // holds no direct connection string. query_caching is off to prevent cached
+  // queries (which don't see the app.tenant_id setting) from leaking one
+  // company's rows to another (book lesson 19.10).
+  // TODO(step-10): create the step-10 Neon branch and its own Hyperdrive configs
+  // before deploying; never reuse another step's config:
+  //   npx wrangler hyperdrive create learn-mcp-step-10 --caching-disabled
+  //
+  // HYPERDRIVE_ENTERPRISE points at a dedicated Neon database for enterprise
+  // companies (see TENANCY.md and src/tenant/router.ts). Both ids below are
+  // placeholders so local tests can bind the names; replace them with the real
+  // step-10 config ids from:
+  //   npx wrangler hyperdrive create learn-mcp-step-10-enterprise --caching-disabled
+  // Locally, vitest.config.mts supplies a local connection string for both bindings.
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000010",
+    },
+    {
+      "binding": "HYPERDRIVE_ENTERPRISE",
+      "id": "00000000000000000000000000000011",
+    },
+  ],
+}

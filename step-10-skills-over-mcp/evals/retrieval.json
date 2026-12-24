@@ -1,0 +1,116 @@
+{
+  "version": 1,
+  "description": "Step 08 retrieval question set: 12 questions, 6 per company (5 answerable with an expected document and line, 1 off-topic expected to abstain).",
+  "baseline": {
+    "foundInTopThree": 10,
+    "correctAbstentions": 2
+  },
+  "thresholds": {
+    "test": 0.3,
+    "workers-ai": 0.6
+  },
+  "questions": [
+    {
+      "id": "acme-discount-standard",
+      "company": "Acme Distributors",
+      "query": "What is the standard discount for a new customer?",
+      "expected": {
+        "documentId": "discounts.md",
+        "line": 1
+      }
+    },
+    {
+      "id": "acme-discount-volume",
+      "company": "Acme Distributors",
+      "query": "We have an order of 600 units. Can a sales manager approve a larger discount?",
+      "expected": {
+        "documentId": "discounts.md",
+        "line": 2
+      }
+    },
+    {
+      "id": "acme-return-opened",
+      "company": "Acme Distributors",
+      "query": "A customer opened the goods and found them defective. How many days after delivery can they return them?",
+      "expected": {
+        "documentId": "returns.md",
+        "line": 2
+      }
+    },
+    {
+      "id": "acme-credit-late-interest",
+      "company": "Acme Distributors",
+      "query": "What interest charge applies when a payment is late?",
+      "expected": {
+        "documentId": "credit-terms.md",
+        "line": 2
+      }
+    },
+    {
+      "id": "acme-credit-review",
+      "company": "Acme Distributors",
+      "query": "How often are credit limits reviewed?",
+      "expected": {
+        "documentId": "credit-terms.md",
+        "line": 3
+      }
+    },
+    {
+      "id": "acme-off-topic",
+      "company": "Acme Distributors",
+      "query": "How do I reset my password for the customer portal?",
+      "expected": "abstain"
+    },
+    {
+      "id": "globex-discount-standard",
+      "company": "Globex Retail",
+      "query": "What standard discount can a salesperson offer a new customer?",
+      "expected": {
+        "documentId": "discounts.md",
+        "line": 1
+      }
+    },
+    {
+      "id": "globex-discount-approval",
+      "company": "Globex Retail",
+      "query": "Any discount above the standard limit needs written approval from whom?",
+      "expected": {
+        "documentId": "discounts.md",
+        "line": 3
+      }
+    },
+    {
+      "id": "globex-return-unopened",
+      "company": "Globex Retail",
+      "query": "How long is the return window for unopened goods?",
+      "expected": {
+        "documentId": "returns.md",
+        "line": 1
+      }
+    },
+    {
+      "id": "globex-return-damaged",
+      "company": "Globex Retail",
+      "query": "If a shipment is damaged or short, how quickly must photos be submitted?",
+      "expected": {
+        "documentId": "returns.md",
+        "line": 3
+      }
+    },
+    {
+      "id": "globex-credit-late-interest",
+      "company": "Globex Retail",
+      "query": "What monthly interest is charged on late payments?",
+      "expected": {
+        "documentId": "credit-terms.md",
+        "line": 2
+      }
+    },
+    {
+      "id": "globex-off-topic",
+      "company": "Globex Retail",
+      "query": "What is the company's policy on employee annual leave?",
+      "expected": "abstain"
+    }
+  ]
+}

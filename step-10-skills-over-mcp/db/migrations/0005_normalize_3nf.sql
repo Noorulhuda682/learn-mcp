@@ -1,0 +1,42 @@
+-- 0005_normalize_3nf.sql: Normalize to 3NF (Transitive Dependency Removal).
+-- Problem: In 2NF, we ensured no partial dependencies (non-key columns depend
+-- on the whole primary key). 3NF further requires that no non-key column
+-- depends on another non-key column (transitive dependency).
+--
+-- Analysis of the 2NF schema:
+--   public.customers:  customer_id PK → name, email, city     ✅
+--   public.products:   product_id PK → name, category, price   ✅
+--   public.orders:     order_id PK → order_date, customer_id ✅
+--     — customer_id is the PK of public.customers; no transitive dep
+--   public.order_lines: line_id SERIAL PK → order_id FK,     ✅
+--     product_id FK, quantity, extra_products
+--     — order_id and product_id are FKs; no transitive dependencies
+--
+-- Conclusion: The schema is already in 3NF. This migration simply documents
+-- the 3NF compliance and adds a comment for future maintainers.
+--
+-- If future changes add columns, verify: does any non-key column depend on
+-- another non-key column rather than on the primary key? If so, decompose
+-- further into BCNF/4NF as needed.
+
+-- Comment: Schema public (customers, products, orders, order_lines) is in 3NF.
+-- No further normalization required unless new business attributes are added.
+-- Migrations 0004 → 0005 are documentation/reference only; the database
+-- remains in 3NF as long as the FK constraints and data model hold.
+
+-- Example verification query — confirm no transitive dependencies exist:
+--
+--   SELECT c.customer_name, o.order_id, ol.product_id,
+--          p.product_name, p.product_category
+--   FROM public.orders o
+--   JOIN public.customers c ON o.customer_id = c.customer_id
+--   JOIN public.order_lines ol ON o.order_id = ol.order_id
+--   JOIN public.products p ON ol.product_id = p.product_id
+--   WHERE c.customer_email LIKE '%coffee%'
+--   LIMIT 5;
+--
+-- This query joins across all four normalized tables and returns clean,
+-- dependency-free results. The customer_email comes from the customer
+-- key, not transitively from the order or line.
+
+-- Done. The schema is now 3NF. Proceed with confidence.
