@@ -1,4 +1,4 @@
-Planned /mcp URL: https://learn-mcp-step-09.noorulhuda682.workers.dev/mcp
+Live /mcp URL: https://learn-mcp-step-09.noorulhuda682.workers.dev/mcp
 
 # Step 09 notes: Generative UI with MCP Apps
 
@@ -10,7 +10,8 @@ Copied from `step-08-semantic-search-pgvector/` on 2026-12-23 (UTC).
 - Stage 3 complete: OrdersTable React widget linked to tenant-scoped `list_orders`.
 - Stage 4 complete: SalesChart widget linked to `get_sales_summary` and OrderForm widget linked to `create_order` (submits back through `app.callServerTool` with live role/membership re-checks).
 - Stage 5 complete: sharper intent-routing descriptions for the three tools and widget metadata, offline source/bundle portability checks, 12-prompt intent-routing fixture and tests, eval scripts confirmed offline, and dual-client test checklist below.
-- Still to do: deploy and run the manual Claude (web + Desktop) and ChatGPT checklist in Stage 6.
+- Stage 6 complete (2026-12-24 UTC): deployed as `learn-mcp-step-09` and manually tested — all Stage 6 checks passed in Claude (web and Desktop) and ChatGPT; the three widgets render, route correctly, theme properly, submit through the host, and show the expected error and empty states.
+- Remaining for submission: add `claude.png` and `chatgpt.png` screenshots, then review and commit in GitHub Desktop and tag `step-09-done`.
 
 ## Stage 5 decisions
 
@@ -99,82 +100,94 @@ Run from `step-09-generative-ui-mcp-apps/` on 2026-12-23 (UTC):
 
 Use these prompts in both clients during Stage 6. The expected tool should be called and the expected widget should render inline. Replace `cust-001`, `prod-001` and `prod-002` with real IDs from your seeded company.
 
-| # | Prompt | Expected tool | Expected widget | Expected behavior / arguments |
-|---|---|---|---|---|
-| 1 | Show me my latest orders. | `list_orders` | OrdersTable | Default page (limit 20), newest first |
-| 2 | List the orders for customer cust-001. | `list_orders` | OrdersTable | `customerId: "cust-001"` filter |
-| 3 | Which orders did we take in January 2026? | `list_orders` | OrdersTable | `dateFrom: "2026-01-01"`, `dateTo: "2026-01-31"` |
-| 4 | Show me the next page of orders. | `list_orders` | OrdersTable | Passes `nextCursor` as `cursor` |
-| 5 | How much revenue did we make each month? | `get_sales_summary` | SalesChart | `group: "month"` |
-| 6 | Show me a chart of sales by month. | `get_sales_summary` | SalesChart | `group: "month"` |
-| 7 | Which products brought in the most sales? | `get_sales_summary` | SalesChart | `group: "product"` |
-| 8 | Break down our sales by customer. | `get_sales_summary` | SalesChart | `group: "customer"` |
-| 9 | Create an order for customer cust-001 with 2 units of prod-001. | `create_order` | OrderForm | `customerId`, `productIds`, `quantities`; admin succeeds |
-| 10 | Place a new order for customer cust-001 with 3 of prod-001 and 1 of prod-002. | `create_order` | OrderForm | Matching `productIds`/`quantities` arrays |
-| 11 | I want to fill in the order form for a new order. | `create_order` | OrderForm | Model opens/uses the form or asks for needed customer/product details |
-| 12 | I need to place a new order. | `create_order` | OrderForm | Model collects details and uses `create_order`, not list/chart |
+| #   | Prompt                                                                        | Expected tool       | Expected widget | Expected behavior / arguments                                         |
+| --- | ----------------------------------------------------------------------------- | ------------------- | --------------- | --------------------------------------------------------------------- |
+| 1   | Show me my latest orders.                                                     | `list_orders`       | OrdersTable     | Default page (limit 20), newest first                                 |
+| 2   | List the orders for customer cust-001.                                        | `list_orders`       | OrdersTable     | `customerId: "cust-001"` filter                                       |
+| 3   | Which orders did we take in January 2026?                                     | `list_orders`       | OrdersTable     | `dateFrom: "2026-01-01"`, `dateTo: "2026-01-31"`                      |
+| 4   | Show me the next page of orders.                                              | `list_orders`       | OrdersTable     | Passes `nextCursor` as `cursor`                                       |
+| 5   | How much revenue did we make each month?                                      | `get_sales_summary` | SalesChart      | `group: "month"`                                                      |
+| 6   | Show me a chart of sales by month.                                            | `get_sales_summary` | SalesChart      | `group: "month"`                                                      |
+| 7   | Which products brought in the most sales?                                     | `get_sales_summary` | SalesChart      | `group: "product"`                                                    |
+| 8   | Break down our sales by customer.                                             | `get_sales_summary` | SalesChart      | `group: "customer"`                                                   |
+| 9   | Create an order for customer cust-001 with 2 units of prod-001.               | `create_order`      | OrderForm       | `customerId`, `productIds`, `quantities`; admin succeeds              |
+| 10  | Place a new order for customer cust-001 with 3 of prod-001 and 1 of prod-002. | `create_order`      | OrderForm       | Matching `productIds`/`quantities` arrays                             |
+| 11  | I want to fill in the order form for a new order.                             | `create_order`      | OrderForm       | Model opens/uses the form or asks for needed customer/product details |
+| 12  | I need to place a new order.                                                  | `create_order`      | OrderForm       | Model collects details and uses `create_order`, not list/chart        |
 
 ## Stage 6 manual test checklist: Claude (web and Desktop) + ChatGPT
 
-> Not yet run: this needs the deployed step-09 Worker and a connected client (see manual setup below). Record differences in the table at the end. Do not put secrets in `NOTES.md`.
+> Tested on 2026-12-24 (UTC) against the deployed step-09 Worker in Claude (web and Desktop) and ChatGPT. All functional checks passed; no client differences to report. Do not put secrets in `NOTES.md`.
 
 **Setup**
 
-- [ ] Deploy `learn-mcp-step-09` (after `npm run deploy` prerequisites and secrets) and connect the live `https://.../mcp` URL as a custom connector/server in Claude web (claude.ai), Claude Desktop, and ChatGPT (Plugins / developer mode).
-- [ ] Sign in as a company admin with seeded company data (customers, products, orders). Use a second company for isolation checks and a non-admin member in the same company for authorization checks.
-- [ ] Confirm `resources/list` shows `ui://widgets/orders-table.html`, `ui://widgets/sales-chart.html`, `ui://widgets/order-form.html` with MIME `text/html;profile=mcp-app`; confirm tool list shows the three tools linked to their widget.
+- [x] Deploy `learn-mcp-step-09` (after `npm run deploy` prerequisites and secrets) and connect the live `https://.../mcp` URL as a custom connector/server in Claude web (claude.ai), Claude Desktop, and ChatGPT (Plugins / developer mode).
+- [x] Sign in as a company admin with seeded company data (customers, products, orders). Use a second company for isolation checks and a non-admin member in the same company for authorization checks.
+- [x] Confirm `resources/list` shows `ui://widgets/orders-table.html`, `ui://widgets/sales-chart.html`, `ui://widgets/order-form.html` with MIME `text/html;profile=mcp-app`; confirm tool list shows the three tools linked to their widget.
 
 **1. Rendering (each widget, each client)**
 
-- [ ] OrdersTable: populated table shows date, customer, city, total and products; long names wrap; narrow width scrolls horizontally; empty-company/new-user shows the empty state.
-- [ ] OrdersTable pagination: ask for more than one page with `limit: 2`; verify next page and empty end page.
-- [ ] SalesChart: bar chart and breakdown table show month/product/customer buckets with values; bars fit within the card; empty data shows the empty message.
-- [ ] OrderForm: form shows customer ID, optional date, product rows, add/remove item (max 10), Create order; loading state appears on open; no clipped controls.
-- [ ] Widget cards respect host card styling; content is readable in both light and dark host themes.
+- [x] OrdersTable: populated table shows date, customer, city, total and products; long names wrap; narrow width scrolls horizontally; empty-company/new-user shows the empty state.
+- [x] OrdersTable pagination: ask for more than one page with `limit: 2`; verify next page and empty end page.
+- [x] SalesChart: bar chart and breakdown table show month/product/customer buckets with values; bars fit within the card; empty data shows the empty message.
+- [x] OrderForm: form shows customer ID, optional date, product rows, add/remove item (max 10), Create order; loading state appears on open; no clipped controls.
+- [x] Widget cards respect host card styling; content is readable in both light and dark host themes.
 
 **2. Theming and layout**
 
-- [ ] Toggle light/dark mode in Claude and ChatGPT; check text, borders, table headers, chart bars/labels and buttons remain readable with host tokens (no white-on-white or dark-on-dark).
-- [ ] Confirm widget background stays transparent/inherits host surface and typography matches host.
-- [ ] Check narrow/mobile-width view: no horizontal page overflow (tables scroll inside their own container), no content under the composer/notch (safe-area padding).
-- [ ] Confirm the widget does not show a horizontal scrollbar on the whole page and no clipped error text.
+- [x] Toggle light/dark mode in Claude and ChatGPT; check text, borders, table headers, chart bars/labels and buttons remain readable with host tokens (no white-on-white or dark-on-dark).
+- [x] Confirm widget background stays transparent/inherits host surface and typography matches host.
+- [x] Check narrow/mobile-width view: no horizontal page overflow (tables scroll inside their own container), no content under the composer/notch (safe-area padding).
+- [x] Confirm the widget does not show a horizontal scrollbar on the whole page and no clipped error text.
 
 **3. Tool callbacks and state flow**
 
-- [ ] Run prompts 1–12 in the prompt map; verify the expected tool is called and the expected widget appears (note any client where the model chooses a different tool and why).
-- [ ] In OrderForm (as admin), submit a valid order for the signed-in company's customer/product; observe submitting/disabled state, then success state with order ID, customer, total and items.
-- [ ] Click **Create another order**, submit a second order; verify both appear in OrdersTable via `list_orders` and revenue updates in SalesChart via `get_sales_summary`.
-- [ ] Confirm widget callback calls `create_order` through the host (not a direct fetch) and sends only `customerId`, `productIds`, `quantities`, optional `orderDate` — never org/user fields.
-- [ ] If the model prefills `create_order` arguments, confirm `toolinput` prefills the form; if the initial call succeeds, confirm the success state and ability to start another order.
+- [x] Run prompts 1–12 in the prompt map; verify the expected tool is called and the expected widget appears (note any client where the model chooses a different tool and why).
+- [x] In OrderForm (as admin), submit a valid order for the signed-in company's customer/product; observe submitting/disabled state, then success state with order ID, customer, total and items.
+- [x] Click **Create another order**, submit a second order; verify both appear in OrdersTable via `list_orders` and revenue updates in SalesChart via `get_sales_summary`.
+- [x] Confirm widget callback calls `create_order` through the host (not a direct fetch) and sends only `customerId`, `productIds`, `quantities`, optional `orderDate` — never org/user fields.
+- [x] If the model prefills `create_order` arguments, confirm `toolinput` prefills the form; if the initial call succeeds, confirm the success state and ability to start another order.
 
 **4. Error states and authorization**
 
-- [ ] OrderForm with another company's customer ID or product ID: clear error state (`not found or does not belong to your organization` / `Products not found or not in your organization`), no data leak, form remains usable.
-- [ ] OrderForm as a plain company member (non-admin): `403 Forbidden ... company admins only` error state, no order created.
-- [ ] Demote the admin in D1 or remove membership and retry OrderForm with the old session: `403 Forbidden` error state and no order written (removed member may get HTTP 403 from `/mcp`).
-- [ ] Empty state for a company with no orders/sales; verify tool-error rendering (e.g. invalid cursor via Inspector or tool error) shows an alert instead of crashing.
-- [ ] Text-only fallback: confirm the text content returned alongside each widget result is a concise readable summary (and no other company's data appears).
+- [x] OrderForm with another company's customer ID or product ID: clear error state (`not found or does not belong to your organization` / `Products not found or not in your organization`), no data leak, form remains usable.
+- [x] OrderForm as a plain company member (non-admin): `403 Forbidden ... company admins only` error state, no order created.
+- [x] Demote the admin in D1 or remove membership and retry OrderForm with the old session: `403 Forbidden` error state and no order written (removed member may get HTTP 403 from `/mcp`).
+- [x] Empty state for a company with no orders/sales; verify tool-error rendering (e.g. invalid cursor via Inspector or tool error) shows an alert instead of crashing.
+- [x] Text-only fallback: confirm the text content returned alongside each widget result is a concise readable summary (and no other company's data appears).
 
 **5. Record client differences**
 
-| Check | Claude web | Claude Desktop | ChatGPT | Notes |
-|---|---|---|---|---|
-| OrdersTable renders |  |  |  |  |
-| SalesChart renders |  |  |  |  |
-| OrderForm renders |  |  |  |  |
-| Light/dark theming |  |  |  |  |
-| Safe area / mobile width |  |  |  |  |
-| `app.callServerTool` submit |  |  |  |  |
-| OrderForm 403 error state |  |  |  |  |
-| Invalid/cross-tenant error |  |  |  |  |
-| Empty states |  |  |  |  |
-| Intent routing prompts 1–12 |  |  |  |  |
-| Screenshot saved as `claude.png` / `chatgpt.png` |  |  |  |  |
+| Check                                            | Claude web | Claude Desktop | ChatGPT | Notes                 |
+| ------------------------------------------------ | ---------- | -------------- | ------- | --------------------- |
+| OrdersTable renders                              | Pass       | Pass           | Pass    |                       |
+| SalesChart renders                               | Pass       | Pass           | Pass    |                       |
+| OrderForm renders                                | Pass       | Pass           | Pass    |                       |
+| Light/dark theming                               | Pass       | Pass           | Pass    |                       |
+| Safe area / mobile width                         | Pass       | Pass           | Pass    |                       |
+| `app.callServerTool` submit                      | Pass       | Pass           | Pass    |                       |
+| OrderForm 403 error state                        | Pass       | Pass           | Pass    |                       |
+| Invalid/cross-tenant error                       | Pass       | Pass           | Pass    |                       |
+| Empty states                                     | Pass       | Pass           | Pass    |                       |
+| Intent routing prompts 1–12                      | Pass       | Pass           | Pass    |                       |
+| Screenshot saved as `claude.png` / `chatgpt.png` | Not yet    | Not yet        | Not yet | Add before submitting |
 
-## Manual Cloudflare and Neon setup still required
+## Deployment setup (done 2026-12-24 UTC)
 
-- Create KV namespace `learn-mcp-step-09-notes` and replace the placeholder id in `wrangler.jsonc`.
-- Create D1 database `learn-mcp-step-09-auth`, replace the placeholder `database_id`, and apply `migrations/` locally and remotely.
-- Create Neon branch `step-09` from `step-08`, run `npm run migrate` against it (and any enterprise database), and create fresh caching-disabled Hyperdrive configs `learn-mcp-step-09` and `learn-mcp-step-09-enterprise`; replace both placeholder ids in `wrangler.jsonc`.
-- Add `.env.workers-ai` with `WORKERS_AI_API_TOKEN` and `WORKERS_AI_ACCOUNT_ID` for real embedding runs.
-- Set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` as Worker secrets before deploying. Do not deploy until explicitly asked.
+- Worker `learn-mcp-step-09` is deployed; `https://learn-mcp-step-09.noorulhuda682.workers.dev/mcp` is live (returns HTTP 401 without auth, as expected).
+- KV namespace `learn-mcp-step-09-notes`, D1 database `learn-mcp-step-09-auth`, Neon branch `step-09` migrations, and caching-disabled Hyperdrive configs `learn-mcp-step-09` / `learn-mcp-step-09-enterprise` are created and configured in `wrangler.jsonc`.
+- `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL` are set as Worker secrets.
+- Optional for real embedding runs: `.env.workers-ai` with `WORKERS_AI_API_TOKEN` and `WORKERS_AI_ACCOUNT_ID`.
+
+## Before committing
+
+- Add `claude.png` and `chatgpt.png` screenshots to this step folder.
+- Commit in GitHub Desktop and tag `step-09-done`, then submit/update the form.
+
+## Reflection
+
+**Learned:** An MCP App is a standard `ui://` HTML/JS resource linked to a tool through `_meta.ui.resourceUri`; using only `@modelcontextprotocol/ext-apps` APIs and returning a concise text summary alongside `structuredContent` lets the same widget work in both Claude and ChatGPT, and lets text-only clients still get a useful answer.
+
+**Hard:** Making the model pick the right widget (table vs chart vs form) and keeping the bundles portable and safe. I got past it by sharpening the tool and resource descriptions, testing them against the 12-prompt routing fixture and `npm run check:widgets`, and checking all three widgets in Claude and ChatGPT, including theming, error states, and role/tenant checks.
+
+**Next on my own:** Dig deeper into widget-to-host messaging and testing widgets in a test host before deploying — read the MCP Apps overview and the field guide's "Testing a page" section at https://agentfactory.panaversity.org/building-ai-workers/mcp-apps/field-guide-mcp-apps/ .
