@@ -48,12 +48,14 @@ export function registerGetSalesSummary(
     {
       title: "Get sales summary",
       description:
-        "Summarize this company's sales totals grouped by month, product or customer. " +
-        "Use this for sales totals, revenue trends or product/customer breakdowns (for example " +
-        "\"show sales by month\" or \"top products\"), and let it render the SalesChart widget. " +
-        "Use list_orders instead when the user wants individual orders or an orders table. " +
-        "Always returns a concise text summary plus structured summary buckets for text-only clients. " +
-        "Results come only from the signed-in user's company.",
+        "Summarize this company's sales as aggregated revenue totals grouped by month, product " +
+        "or customer. Choose get_sales_summary when the user asks how much was sold, wants sales " +
+        "totals or trends over time, or wants a breakdown or ranking by product or customer (for " +
+        "example \"sales by month\", \"monthly revenue\" or \"top products\"); it renders the " +
+        "SalesChart widget. Do not use it when the user wants individual orders or order history " +
+        "(use list_orders) or wants to enter or place a new order (use create_order). Read-only; " +
+        "results come only from the signed-in user's company, and it returns a concise text " +
+        "summary plus structured buckets for text-only clients.",
       inputSchema: GetSalesSummaryInput,
       outputSchema: GetSalesSummaryOutput,
       annotations: { readOnlyHint: true, openWorldHint: false },

@@ -13,7 +13,8 @@
     "eval:retrieval": "node scripts/eval-retrieval.ts",
     "eval:hybrid": "node scripts/benchmark-hybrid.ts",
     "build:widgets": "node scripts/build-widgets.ts",
-    "pretest": "npm run build:widgets",
+    "check:widgets": "node scripts/check-widgets.ts",
+    "pretest": "npm run build:widgets && npm run check:widgets",
     "test": "vitest run"
   },
   "license": "MIT",

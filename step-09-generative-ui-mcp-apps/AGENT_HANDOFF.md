@@ -1,4 +1,4 @@
-# Agent Handoff — Step 09 (Stages 1–4 complete)
+# Agent Handoff — Step 09 (Stages 1–5 complete)
 
 Date: 2026-12-23 (UTC)
 Working directory: `step-09-generative-ui-mcp-apps/`
@@ -9,8 +9,53 @@ Working directory: `step-09-generative-ui-mcp-apps/`
 - **Stage 2 complete:** React widget build pipeline (Vite + `vite-plugin-singlefile`), shared theme/safe-area helpers, smoke-test widget and `ui://` resource registration helper.
 - **Stage 3 complete:** OrdersTable React widget and `list_orders` tool linked through standard MCP Apps metadata, with tenant-scoped queries, concise text + structured output, and tests for tenant isolation, pagination, widget states/XSS escaping, bundle self-containment and resource linkage.
 - **Stage 4 complete:** SalesChart React widget linked to `get_sales_summary` and OrderForm React widget linked to `create_order`, with live membership/role re-checks, tenant isolation, XSS/state tests and bundle checks.
-- Still to do in later stages: model-selection tuning (tool descriptions/evals) and cross-client testing in Claude and ChatGPT.
+- **Stage 5 complete:** intent-routing descriptions sharpened across the three tools and widget metadata, offline portability/bundle checks added (`npm run check:widgets`, wired into `pretest`), a 12-prompt intent-routing fixture/test added, retrieval/hybrid eval scripts confirmed offline, and a Claude (web + Desktop) / ChatGPT manual test checklist prepared in `NOTES.md`.
+- Still to do in Stage 6: deploy and run the dual-client manual checklist in Claude (web and Desktop) and ChatGPT, recording anything that differs between clients.
 - No git commit, tag or push was run. No deploy was run and no Cloudflare/Neon resources were created.
+
+## Stage 5 decisions (2026-12-23 UTC)
+
+### Intent-routing descriptions
+
+- `src/tools/list-orders.ts`: description now leads with "individual orders as a table" plus filters and cursor pagination, names `OrdersTable`, tells the model to choose it for listing/browsing/filtering orders, and explicitly redirects aggregated totals/trends to `get_sales_summary` and new orders to `create_order`.
+- `src/tools/get-sales-summary.ts`: description now leads with "aggregated revenue totals grouped by month, product or customer", names `SalesChart`, gives example intents (sales by month, monthly revenue, top products), and redirects individual orders/history to `list_orders` and order entry to `create_order`.
+- `src/tools/create-order.ts`: description now leads with opening `OrderForm` to enter/place a new order, explains the form submits back via `create_order`, redirects browsing to `list_orders` and analysis to `get_sales_summary`, and preserves the admin-only live role/membership re-check plus 403/no-write semantics and atomic write details.
+- `src/ui/resources.ts`: app metadata descriptions for `WIDGETS.ordersTable`, `salesChart` and `orderForm` now name their linked tool and describe the view/actions. MIME, `DENY_ALL_CSP` and all handler/schema/tenant/auth logic are unchanged.
+- `src/tools/list-orders.ts`, `get-sales-summary.ts` and `create-order.ts` handlers are untouched; Stage 4 tests still pass unchanged.
+
+### Offline widget/payload/portability checks
+
+- New `scripts/check-widgets.ts` (`npm run check:widgets`, run automatically in `pretest` after `build:widgets`; no network or secrets):
+  - Scans all 21 source files under `widgets/` and `src/ui/` for client-specific host globals (`window.openai`, `globalThis.openai`, `self.openai`, bracket access), `dangerouslySetInnerHTML`, inner/outerHTML assignment, `insertAdjacentHTML`, `document.write`, and `eval`/`new Function`.
+  - Verifies every `widgets/<name>.html` entry has a matching `dist/widgets/<name>.html` bundle and no stray sidecar files.
+  - Enforces per-bundle size bounds 100 KiB–512 KiB and total built payload ≤ 2.5 MiB; requires an inline module script and inline style; rejects external script `src`, stylesheet `link`, CSS `@import`, CSS `url(http…)` and JS `import`/`from` URLs, and `window.openai` in built HTML.
+  - Current bundles: `order-form.html` 479,473 bytes, `orders-table.html` 469,047, `sales-chart.html` 469,708, `smoke-test.html` 462,602; total 1,880,830 bytes.
+- Implemented as a Node script (not a Vitest test) because Vitest runs inside the Workers runtime without filesystem access; `pretest` makes `npm test` fail if the source or bundle checks fail.
+
+### Intent-routing fixture and tests
+
+- New `test/intent-routing-fixture.ts`: 12 sample prompts (4 each for `list_orders`, `get_sales_summary`, `create_order`) with expected tool, widget, arguments and contrast; the same prompts are documented in `NOTES.md`.
+- New `test/intent-routing.test.ts` (2 tests):
+  - Verifies each of the three tools links to its expected `ui://` widget, names its intended use and the other two tools, keeps expected read-only/write annotations, exposes no `org_id`/`userId`/company-like input fields, and that the resource metadata descriptions/MIME/CSP match.
+  - Validates the fixture covers 12 unique prompts (4 per tool), matches each tool's linked widget, and that expected argument keys/enums exist in the live MCP `inputSchema` from `tools/list`.
+- Retrieval/hybrid eval scripts unchanged and confirmed compatible with step-09's offline runner using the local test DB:
+  - `EMBEDDING_PROVIDER=test DATABASE_URL=postgresql://connector_no_bypassrls:test_password@127.0.0.1:5432/learn_mcp_step_09_test npm run eval:retrieval` → 10/10 found in top three, 2/2 correct abstentions (meets baseline).
+  - Same env `npm run eval:hybrid` → vector-only 0/3, hybrid 3/3; keeps full-text word-match path. No network or secrets used.
+
+### Stage 5 verification
+
+Run from `step-09-generative-ui-mcp-apps/` on 2026-12-23 (UTC):
+
+```sh
+npm run build:widgets && npm run typecheck && npm test
+```
+
+- `npm run build:widgets`: passed — 4 self-contained widget bundles.
+- `npm run check:widgets` (also run inside `npm test` via `pretest`): passed.
+- `npm run typecheck`: passed — `wrangler types`, root `tsc`, widget `tsc`.
+- `npm test`: **26 test files, 155 tests passed** (153 after Stage 4 + 2 intent-routing tests).
+- Eval confirmation above passed offline.
+- No deploy, commit, tag or push was run.
 
 ## Stage 4 decisions (2026-12-23 UTC)
 

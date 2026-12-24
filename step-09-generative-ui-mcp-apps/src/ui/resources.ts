@@ -47,21 +47,21 @@ export const WIDGETS = {
   ordersTable: {
     name: "Stockroom orders table",
     description:
-      "Read-only table of the signed-in company's orders, rendered from list_orders results.",
+      "Read-only OrdersTable widget for list_orders: individual orders with dates, customers, products and totals, supporting filtered and paginated results from the signed-in company.",
     uri: ORDERS_TABLE_URI,
     html: ordersTableHtml,
   },
   salesChart: {
     name: "Stockroom sales chart",
     description:
-      "Accessible bar chart and breakdown table of the signed-in company's aggregated sales, rendered from get_sales_summary results.",
+      "Read-only SalesChart widget for get_sales_summary: accessible bar chart and breakdown table of the signed-in company's aggregated sales totals by month, product or customer.",
     uri: SALES_CHART_URI,
     html: salesChartHtml,
   },
   orderForm: {
     name: "Stockroom order form",
     description:
-      "Order-entry form that calls create_order through the MCP host and shows submitting, success and error states.",
+      "Interactive OrderForm widget for create_order: submits customer, product, quantity and optional date entries back through the MCP host and shows submitting, success and error states.",
     uri: ORDER_FORM_URI,
     html: orderFormHtml,
   },

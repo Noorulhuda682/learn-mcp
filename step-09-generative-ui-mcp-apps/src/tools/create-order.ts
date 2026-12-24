@@ -99,13 +99,17 @@ export function registerCreateOrder(
     {
       title: "Create order",
       description:
-        "Create a new order for this company and render the OrderForm widget so the user can " +
-        "enter or adjust the customer ID, product IDs, quantities and optional order date. " +
-        "Use this when the user wants to create a new order or fill in an order form; use list_orders " +
-        "to view orders and get_sales_summary for sales totals. Only a company admin can create " +
-        "orders; other roles get a 403 error. Validates that the customer and products belong " +
-        "to the same company, copies current product prices into unit_price, and saves the " +
-        "order and its items in one transaction. Returns the new order ID, total and items.",
+        "Open the OrderForm widget to enter and place a new order for this company. Choose " +
+        "create_order when the user wants to create or place a new order, or to open or fill in " +
+        "an order-entry form for a customer and products; the widget lets the user enter or " +
+        "adjust the customer ID, product IDs, quantities and optional order date, and submits " +
+        "them back by calling create_order. Do not use it to browse existing orders (use " +
+        "list_orders) or to analyze sales totals and trends (use get_sales_summary). Write " +
+        "operation: only a company admin can create orders, and the caller's current membership " +
+        "and role are re-checked live before any write, so non-admins get a 403 error and no " +
+        "order is saved. Validates that the customer and products belong to the same company, " +
+        "snapshots current product prices, and saves the order and its items atomically. " +
+        "Returns the new order ID, total and items.",
       inputSchema: CreateOrderInput,
       outputSchema: CreateOrderOutput,
       annotations: {
