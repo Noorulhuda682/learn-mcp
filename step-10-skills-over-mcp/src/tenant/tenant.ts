@@ -25,6 +25,13 @@ export class AdminRequiredError extends Error {
   }
 }
 
+export class MembershipRequiredError extends Error {
+  constructor(action: string) {
+    super(`You are no longer a member of this company, so you cannot ${action}.`);
+    this.name = "MembershipRequiredError";
+  }
+}
+
 // Looks up the user's role in the company right now, from D1. It runs on every
 // request, so a removed or demoted member loses access on their next call, even if
 // their token has not expired yet. Returns null when the user is not a member.

@@ -29,6 +29,7 @@ describe("tool annotations", () => {
       "list_orders",
       "remove_member",
       "search_sales_policy",
+      "update_company_playbook",
       "update_company_settings",
     ]);
 
@@ -54,11 +55,12 @@ describe("tool annotations", () => {
     }
 
     // Company administration writes are not read-only; removing a member is destructive.
-    for (const name of ["invite_member", "update_company_settings"]) {
+    for (const name of ["invite_member", "update_company_playbook", "update_company_settings"]) {
       expect(byName[name].annotations?.readOnlyHint).toBe(false);
       expect(byName[name].annotations?.destructiveHint).toBe(false);
       expect(byName[name].annotations?.openWorldHint).toBe(false);
     }
+    expect(byName.update_company_playbook.annotations?.idempotentHint).toBe(true);
 
     // add_policy_document writes as an admin. Replacing a document removes its
     // old passages (destructive), and sending the same document replaces it

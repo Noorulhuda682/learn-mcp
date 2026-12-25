@@ -57,9 +57,36 @@ export function listTools(id: number): Promise<Response> {
   return send(undefined, id, "tools/list", {});
 }
 
+// server/discover is how a 2026-07-28 client reads the server's capabilities.
+export function discover(id: number, user?: TestUser): Promise<Response> {
+  return send(user, id, "server/discover", {});
+}
+
+// skills/list enumerates the skills served to the caller's company.
+export function listSkills(id: number): Promise<Response> {
+  return send(undefined, id, "skills/list", {});
+}
+
+export function listSkillsAs(user: TestUser, id: number): Promise<Response> {
+  return send(user, id, "skills/list", {});
+}
+
+// skills/get returns one skill's entry by its SKILL.md URI.
+export function getSkill(id: number, uri: string): Promise<Response> {
+  return send(undefined, id, "skills/get", { uri });
+}
+
+export function getSkillAs(user: TestUser, id: number, uri: string): Promise<Response> {
+  return send(user, id, "skills/get", { uri });
+}
+
 // resources/list has no arguments. The reply lists every note the template can produce.
 export function listResources(id: number): Promise<Response> {
   return send(undefined, id, "resources/list", {});
+}
+
+export function listResourcesAs(user: TestUser, id: number): Promise<Response> {
+  return send(user, id, "resources/list", {});
 }
 
 // resources/read takes a URI. The Streamable HTTP binding also repeats it in Mcp-Name.

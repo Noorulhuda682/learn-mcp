@@ -86,6 +86,7 @@ describe("sign-in required on /mcp", () => {
       "list_orders",
       "remove_member",
       "search_sales_policy",
+      "update_company_playbook",
       "update_company_settings",
     ]);
   });
